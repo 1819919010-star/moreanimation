@@ -10,8 +10,17 @@ import java.util.*;
 public record TearProfile(String id, String backend, String head, List<Vector3f> left,
                           List<Vector3f> right, float width) {
     public record Bone(String name,String parent,Vector3f pivot,Vector3f rotation,List<List<Vector3f>> cubes) {}
-    private static final Map<Object,Optional<TearProfile>> CACHE=new WeakHashMap<>();
-    public static void clear() {CACHE.clear();}
+    /** 共享一次静态几何识别；附着物可以使用可靠脸盒，流泪仍要求同时找到双眼。 */
+    public record Face(String id,String backend,String head,float x,float y,float z,float width,float height,boolean eyes) {
+        public Face scaled(String backend,float scale) {return new Face(id,backend,head,x*scale,y*scale,z*scale,width*scale,height*scale,eyes);}
+    }
+    public record Geometry(TearProfile tears,Face face) {
+        public Geometry scaled(String backend,float scale) {return new Geometry(tears==null?null:tears.forBackend(backend,scale),face==null?null:face.scaled(backend,scale));}
+    }
+    private static final Geometry EMPTY=new Geometry(null,null);
+    private static final Map<Object,Geometry> CACHE=new WeakHashMap<>();
+    private static final Map<AnimatedGeoModel,List<AnimatedGeoBone>> CHAINS=new WeakHashMap<>();
+    public static void clear() {CACHE.clear();CHAINS.clear();}
     public Vector3f point(int eye,int index) {return new Vector3f((eye==0?left:right).get(index)).div(16);}
     public int points() {return left.size();}
     public static String normalized(String name) {return name.toLowerCase(Locale.ROOT).replaceAll("[_.\\- ]","");}
@@ -30,6 +39,10 @@ public record TearProfile(String id, String backend, String head, List<Vector3f>
         return 100;
     }
     public static TearProfile gecko(AnimatedGeoModel model) {
+        return geckoGeometry(model).tears;
+    }
+    public static Geometry geckoGeometry(AnimatedGeoModel model) {
+        if(CACHE.size()>128)CACHE.clear();
         return CACHE.computeIfAbsent(model.geoModel(),ignored->{
             Map<String,Bone> bones=new LinkedHashMap<>();
             for(var b:model.bones().values()) {
@@ -46,11 +59,15 @@ public record TearProfile(String id, String backend, String head, List<Vector3f>
                 bones.put(g.name(),new Bone(g.name(),g.parent()==null?"":g.parent().name(),new Vector3f(g.pivot()),new Vector3f(g.rotation()),cubes));
             }
             var chain=headChain(model);String head=chain.isEmpty()?"":chain.get(chain.size()-1).getName();
-            return Optional.ofNullable(fromGeometry("geometry","tlm",head,bones));
-        }).orElse(null);
+            return inspectGeometry("geometry","tlm",head,bones);
+        });
     }
     public static List<AnimatedGeoBone> headChain(AnimatedGeoModel model) {
         if(!model.headBones().isEmpty())return model.headBones();
+        if(CHAINS.size()>128)CHAINS.clear();
+        return CHAINS.computeIfAbsent(model,TearProfile::findHeadChain);
+    }
+    private static List<AnimatedGeoBone> findHeadChain(AnimatedGeoModel model) {
         var candidates=model.bones().values().stream().filter(b->normalized(b.getName()).equals("head")).toList();
         if(candidates.size()!=1)return List.of();
         LinkedList<AnimatedGeoBone> chain=new LinkedList<>();var bone=candidates.get(0).geoBone();
@@ -66,7 +83,10 @@ public record TearProfile(String id, String backend, String head, List<Vector3f>
         float volume() {return area()*(max.z-min.z);}
     }
     public static TearProfile fromGeometry(String id,String backend,String head,Map<String,Bone> bones) {
-        Bone h=bones.get(head);if(h==null)return null;
+        return inspectGeometry(id,backend,head,bones).tears;
+    }
+    public static Geometry inspectGeometry(String id,String backend,String head,Map<String,Bone> bones) {
+        Bone h=bones.get(head);if(h==null)return EMPTY;
         List<Shape> skin=new ArrayList<>(),eyes=new ArrayList<>();
         for(var b:bones.values()) {
             if(b.cubes.isEmpty())continue;
@@ -87,14 +107,22 @@ public record TearProfile(String id, String backend, String head, List<Vector3f>
         // 主脸面必须有体积，装饰、睫毛和头发不能决定脸颊高度。
         Shape face=skin.stream().filter(s->s.max.x-s.min.x>1&&s.max.y-s.min.y>1&&s.max.z-s.min.z>1)
                 .max(Comparator.comparingInt((Shape s)->s.name.equals(head)?1:0).thenComparingDouble(Shape::volume)).orElse(null);
-        if(face==null)return null;
+        if(face==null)return EMPTY;
         float size=face.max.x-face.min.x,center=(face.min.x+face.max.x)/2;
         Shape left=eye(eyes,face,center,true),right=eye(eyes,face,center,false);
-        if(left==null||right==null)return null;
+        boolean paired=left!=null&&right!=null;
+        float faceHeight=face.max.y-face.min.y;
+        // 中心只取静态眼白/眼睑几何，瞳孔动画不能拖着附着物移动。
+        float cx=paired?(left.min.x+left.max.x+right.min.x+right.max.x)/4:center;
+        float cy=paired?(left.min.y+left.max.y+right.min.y+right.max.y)/4:(face.min.y+face.max.y)/2;
+        float front=front(skin,cx,Math.max(face.min.y,Math.min(face.max.y,cy)));
+        Face anchor=Float.isFinite(front)&&size/faceHeight>.35f&&size/faceHeight<2.8f
+                ?new Face(id,backend,head,cx,cy,front,size,faceHeight,paired):null;
+        if(!paired)return new Geometry(null,anchor);
         float width=Math.min(size/7,Math.min(left.max.x-left.min.x,right.max.x-right.min.x)*.65f);
         var a=path(left,face,skin,center,width,true);var b=path(right,face,skin,center,width,false);
-        if(a==null||b==null)return null;
-        return new TearProfile(id+":"+left.name+"/"+right.name,backend,head,a,b,width);
+        if(a==null||b==null)return new Geometry(null,anchor);
+        return new Geometry(new TearProfile(id+":"+left.name+"/"+right.name,backend,head,a,b,width),anchor);
     }
     private static Shape eye(List<Shape> eyes,Shape face,float center,boolean negative) {
         float size=face.max.x-face.min.x;

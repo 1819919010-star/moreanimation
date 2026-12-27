@@ -21,28 +21,48 @@ public final class GroomingGeometry {
         final UUID session;final Object model;final long since;
         final Map<String,float[]> pose=new HashMap<>();
         final Map<String,Quaternionf> ears=new HashMap<>();
+        final Map<String,int[]> collisionParts=new HashMap<>();
         Frozen(UUID session,Object model,long since){this.session=session;this.model=model;this.since=since;}
     }
     private static final Map<UUID,Frozen> FROZEN=new HashMap<>();
     public static void forget(UUID id){FROZEN.remove(id);}
     public static boolean ready(UUID id){var f=FROZEN.get(id);return f!=null&&!f.pose.isEmpty();}
+    /** 这里的索引直接来自本次梳毛使用的模型清单，旁观者沿用已经同步的刷动与固定状态。 */
+    public static boolean ownsTailForCollision(UUID id,String group) {
+        var f=FROZEN.get(id);
+        var parts=f==null?null:f.collisionParts.get(group);
+        return parts!=null && parts.length>0 && GroomingTails.ownsForCollision(id,parts[0]);
+    }
+    public static int brushedSegment(UUID id,String group) {
+        var f=FROZEN.get(id);
+        var parts=f==null?null:f.collisionParts.get(group);
+        return parts==null?-1:GroomingClient.brushSegment(id,group,parts);
+    }
     private static final Map<Object,List<Saved>> SAVED=new IdentityHashMap<>();
-    public static void restore(Object key){var list=SAVED.remove(key);if(list!=null)for(var s:list)s.bone.apply(s.value);}
+    private static final Map<Object,Runnable> FINAL_SURFACES=new IdentityHashMap<>();
+    public static void restore(Object key){FINAL_SURFACES.remove(key);var list=SAVED.remove(key);if(list!=null)for(var s:list)s.bone.apply(s.value);}
+    /** 拾取和渲染共用约束后的骨姿态，每遍主体绘制至多采一次，取消绘制则随还原丢弃。 */
+    public static void captureFinal(Object key){
+        var pending=FINAL_SURFACES.remove(key);
+        if(pending!=null)pending.run();
+    }
     public static void clear(){for(var key:new ArrayList<>(SAVED.keySet()))restore(key);FROZEN.clear();}
     public static void gecko(EntityMaid m,AnimatedGeoModel model,PoseStack stack){
         if(!GroomingSession.controls(m)||model==null||m.isYsmModel())return;
         restore(model);Map<String,Bone> bones=new TreeMap<>();
         for(var b:model.bones().values())bones.put(b.getName(),new Bone(){
+            // 包装对象每次应用重建，只复用本次只读局部几何；显隐和最终姿态仍实时读取。
+            private List<Vector3f[]> localCubes;
             public String name(){return b.getName();}public String parent(){return b.geoBone().parent()==null?"":b.geoBone().parent().name();}
             public ILocationBone pose(){return b;}public boolean visible(){return !b.isHidden()&&!b.cubesAreHidden();}public boolean childrenVisible(){return !b.childBonesAreHiddenToo();}
             public void rotation(Vector3f v){b.setRotationX(v.x);b.setRotationY(v.y);b.setRotationZ(v.z);}
             public Vector3f bind(){var v=b.getInitialSnapshot();return new Vector3f(v.rotationValueX,v.rotationValueY,v.rotationValueZ);}
             public float[] snapshot(){return new float[]{b.getRotationX(),b.getRotationY(),b.getRotationZ(),b.getPositionX(),b.getPositionY(),b.getPositionZ(),b.getScaleX(),b.getScaleY(),b.getScaleZ()};}
             public void apply(float[] v){rotation(new Vector3f(v[0],v[1],v[2]));b.setPositionX(v[3]);b.setPositionY(v[4]);b.setPositionZ(v[5]);b.setScaleX(v[6]);b.setScaleY(v[7]);b.setScaleZ(v[8]);}
-            public List<Vector3f[]> cubes(){var mesh=b.geoBone().cubes();List<Vector3f[]> result=new ArrayList<>();
+            public List<Vector3f[]> cubes(){if(localCubes!=null)return localCubes;var mesh=b.geoBone().cubes();List<Vector3f[]> result=new ArrayList<>();
                 for(int i=0;i<mesh.getCubeCount();i++){Vector3f[] cube=new Vector3f[8];for(int k=0;k<8;k++){
                     cube[k]=new Vector3f(mesh.position(i));if((k&1)!=0)cube[k].add(mesh.dx(i));if((k&2)!=0)cube[k].add(mesh.dy(i));if((k&4)!=0)cube[k].add(mesh.dz(i));
-                }result.add(cube);}return result;
+                }result.add(cube);}return localCubes=result;
             }
         });
         apply(m,model,bones,stack);
@@ -116,6 +136,7 @@ public final class GroomingGeometry {
             for(int i=0;i<chain.size();i++)bindings.put(chain.get(i),new TailGroups.Binding(id,i));}
         var layout=new TailGroups.Layout(groups,bindings);
         List<String> names=new ArrayList<>(bones.keySet());Collections.sort(names);Map<String,Part> parts=new HashMap<>();
+        Map<String,Integer> indices=new HashMap<>();for(int i=0;i<names.size();i++)indices.put(names.get(i),i);
         for(var b:bones.values()){
             Bone driver=b;TailGroups.Binding binding=null;Set<String> seen=new HashSet<>();
             while(driver!=null&&seen.add(driver.name())){binding=bindings.get(driver.name());if(binding!=null)break;driver=bones.get(driver.parent());}
@@ -146,12 +167,18 @@ public final class GroomingGeometry {
             var zz=StandingHandRenderSpace.world(parent.transformPosition(new Vector3f(0,0,1))).subtract(zero);
             Matrix3f worldBasis=new Matrix3f((float)xx.x,(float)xx.y,(float)xx.z,(float)yy.x,(float)yy.y,(float)yy.z,(float)zz.x,(float)zz.y,(float)zz.z);
             if(java.lang.Math.abs(worldBasis.determinant())<1e-8)continue;
-            int tailIndex=names.indexOf(group.id());
+            int tailIndex=indices.getOrDefault(group.id(),-1);
+            if(!frozen.collisionParts.containsKey(group.id())){
+                int[] members=new int[group.chain().size()];
+                for(int i=0;i<members.length;i++)members[i]=indices.getOrDefault(group.chain().get(i),-1);
+                frozen.collisionParts.put(group.id(),members);
+            }
             tailFrames.put("tail/"+group.id(),new GroomingTails.Frame(tailIndex,worldBasis.invert(),rootPoint,
                     flow(tailRoot,bindings.get(group.id()),layout,bones,root.last().pose()).value));
+            float[] sampledTail=GroomingTails.sample(m.getUUID(),tailIndex);
             for(String name:group.chain()){
                 Bone joint=bones.get(name);var binding=bindings.get(name);
-                Vector3f rotation=GroomingTails.rotation(m.getUUID(),tailIndex,binding.segment());
+                Vector3f rotation=GroomingTails.rotation(sampledTail,binding.segment());
                 float angle=rotation.length();
                 // 根部参考轴转换到各节父空间，先计算再应用，不把上一帧或本帧已变形结果当基础。
                 if(angle>1e-6)new Matrix4f(matrix(joint,bones,root.last().pose(),false)).invert().mul(parent).transformDirection(rotation).normalize(angle);
@@ -175,11 +202,11 @@ public final class GroomingGeometry {
             frozen.ears.put(part.driver.name(),earTarget(part,head,parts,bones));
         // 所有局部修正先完成，再统一采样；避免父骨骼晚更新、子骨骼表面早采样造成错位。
         for(var part:parts.values()){
-            var b=part.driver;if(!applied.add(b.name())||!movable(part)||frozen.pose.isEmpty())continue;int index=names.indexOf(b.name());
+            var b=part.driver;if(!applied.add(b.name())||!movable(part)||frozen.pose.isEmpty())continue;int index=indices.getOrDefault(b.name(),-1);
             Vector3f reaction=GroomingClient.reaction(m.getUUID(),index);
             if(part.binding!=null){var group=groups.stream().filter(g->g.id().equals(part.binding.tailId())).findFirst().orElse(null);
                 if(group!=null)for(String neighbor:group.chain()){var nb=bindings.get(neighbor);
-                    if(java.lang.Math.abs(nb.segment()-part.binding.segment())==1)reaction.add(GroomingClient.reaction(m.getUUID(),names.indexOf(neighbor)).mul(.22f));}}
+                    if(java.lang.Math.abs(nb.segment()-part.binding.segment())==1)reaction.add(GroomingClient.reaction(m.getUUID(),indices.getOrDefault(neighbor,-1)).mul(.22f));}}
             var pose=b.pose();Quaternionf base=new Quaternionf().rotationZYX(pose.getRotationZ(),pose.getRotationY(),pose.getRotationX());
             if(part.id.startsWith("ear/")){
                 var target=frozen.ears.get(b.name());float weight=java.lang.Math.max(0,java.lang.Math.min(1,reaction.x));
@@ -189,6 +216,12 @@ public final class GroomingGeometry {
                 if(reaction.lengthSquared()>1e-8)b.rotation(angles(new Quaternionf().rotationXYZ(reaction.x,reaction.y,reaction.z).mul(base)));
             }
         }
+        FINAL_SURFACES.put(key,()->captureSurfaces(m,key,bones,root,parts,layout,indices,paths,referenceMatrices));
+    }
+
+    private static void captureSurfaces(EntityMaid m,Object key,Map<String,Bone> bones,PoseStack root,
+                                        Map<String,Part> parts,TailGroups.Layout layout,Map<String,Integer> indices,
+                                        Map<String,GroomingTailPath> paths,Map<String,Matrix4f> referenceMatrices){
         List<GroomingClient.Surface> surfaces=new ArrayList<>();
         for(var b:bones.values()){
             if(!shown(b,bones)||normal(b.name()).startsWith("ysmglow"))continue;
@@ -197,7 +230,7 @@ public final class GroomingGeometry {
             var direction=flow(driver,part==null?null:part.binding,layout,bones,root.last().pose()).value;
             Vector3f press=new Vector3f(1,0,0);
             GroomingClient.Reference reference=null;
-            int tailIndex=part!=null&&part.binding!=null?names.indexOf(part.binding.tailId()):-1;
+            int tailIndex=part!=null&&part.binding!=null?indices.getOrDefault(part.binding.tailId(),-1):-1;
             var path=part!=null&&part.binding!=null?paths.get(part.binding.tailId()):null;
             Matrix4f finalWorld=worldMatrix(transform,m.position());
             if(path!=null&&java.lang.Math.abs(finalWorld.determinant())>1e-8)
@@ -205,7 +238,7 @@ public final class GroomingGeometry {
             for(Vector3f[] cube:b.cubes()){
                 net.minecraft.world.phys.Vec3[] corners=new net.minecraft.world.phys.Vec3[8];
                 for(int k=0;k<8;k++)corners[k]=StandingHandRenderSpace.world(transform.transformPosition(new Vector3f(cube[k])));
-                surfaces.add(new GroomingClient.Surface(names.indexOf(driver.name()),part==null?"":part.id,b.name(),corners,parent,part!=null&&movable(part),direction,new Vector3f(press),tailIndex,reference));
+                surfaces.add(new GroomingClient.Surface(indices.getOrDefault(driver.name(),-1),part==null?"":part.id,b.name(),corners,parent,part!=null&&movable(part),direction,new Vector3f(press),tailIndex,reference,cube));
             }
         }
         GroomingClient.capture(m,key,surfaces);

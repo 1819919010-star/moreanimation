@@ -4,44 +4,23 @@ import com.github.JumDa5he.moreanimation.compat.event.FaceInteractionEvent;
 import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraftforge.network.NetworkEvent;
 
-import java.util.function.Supplier;
+import java.util.UUID;
 
-public final class FaceInteractionRequestPacket {
-    private final int maidId;
-    private final boolean start;
-    private final boolean ysmCamera;
-
-    public FaceInteractionRequestPacket(int maidId, boolean start, boolean ysmCamera) {
-        this.maidId = maidId;
-        this.start = start;
-        this.ysmCamera = ysmCamera;
+public record FaceInteractionRequestPacket(MaidRef target, UUID closing, boolean ysmCamera) implements MaidCommand {
+    public FaceInteractionRequestPacket(FriendlyByteBuf buf) {
+        this(new MaidRef(buf), buf.readNullable(FriendlyByteBuf::readUUID), buf.readBoolean());
     }
 
-    public FaceInteractionRequestPacket(FriendlyByteBuf buffer) {
-        maidId = buffer.readVarInt();
-        start = buffer.readBoolean();
-        ysmCamera = buffer.readBoolean();
+    public void encode(FriendlyByteBuf buf) {
+        target.encode(buf);
+        buf.writeNullable(closing, FriendlyByteBuf::writeUUID);
+        buf.writeBoolean(ysmCamera);
     }
 
-    public void encode(FriendlyByteBuf buffer) {
-        buffer.writeVarInt(maidId);
-        buffer.writeBoolean(start);
-        buffer.writeBoolean(ysmCamera);
-    }
-
-    public void handle(Supplier<NetworkEvent.Context> supplier) {
-        NetworkEvent.Context context = supplier.get();
-        context.enqueueWork(() -> {
-            ServerPlayer player = context.getSender();
-            if (player == null) return;
-            if (!start) {
-                FaceInteractionEvent.stop(player);
-            } else if (player.serverLevel().getEntity(maidId) instanceof EntityMaid maid) {
-                FaceInteractionEvent.begin(player, maid, ysmCamera);
-            }
-        });
-        context.setPacketHandled(true);
+    @Override
+    public void apply(ServerPlayer player, EntityMaid maid) {
+        if (closing != null) FaceInteractionEvent.stopIfCurrent(player, maid, closing);
+        else FaceInteractionEvent.begin(player, maid, ysmCamera);
     }
 }

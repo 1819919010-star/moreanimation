@@ -1,9 +1,62 @@
 package com.github.JumDa5he.moreanimation.compat.network;
+
+import com.github.JumDa5he.moreanimation.groom.GroomingClient;
+import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
 import net.minecraft.network.FriendlyByteBuf;
-import net.minecraftforge.network.NetworkEvent;
-import java.util.function.Supplier;
-public record GroomingPacket(java.util.UUID session,java.util.UUID player,java.util.UUID maid,java.util.UUID chair,int phase,int revision,boolean flipped,long since,float yaw,String model,net.minecraft.world.phys.Vec3 goal,int validBrushTicks) {
- public GroomingPacket(FriendlyByteBuf b){this(b.readUUID(),b.readUUID(),b.readUUID(),b.readUUID(),b.readInt(),b.readInt(),b.readBoolean(),b.readLong(),b.readFloat(),b.readUtf(256),new net.minecraft.world.phys.Vec3(b.readDouble(),b.readDouble(),b.readDouble()),b.readVarInt());}
- public void encode(FriendlyByteBuf b){b.writeUUID(session);b.writeUUID(player);b.writeUUID(maid);b.writeUUID(chair);b.writeInt(phase);b.writeInt(revision);b.writeBoolean(flipped);b.writeLong(since);b.writeFloat(yaw);b.writeUtf(model,256);b.writeDouble(goal.x);b.writeDouble(goal.y);b.writeDouble(goal.z);b.writeVarInt(validBrushTicks);}
- public void handle(Supplier<NetworkEvent.Context> c){c.get().enqueueWork(()->{com.github.JumDa5he.moreanimation.groom.GroomingClient.receive(this);});c.get().setPacketHandled(true);}
+import net.minecraft.world.phys.Vec3;
+
+import java.util.UUID;
+
+public record GroomingPacket(UUID session, UUID player, MaidRef target, UUID chair, int phase, int revision,
+                             float rotation,
+                             boolean rotationBlocked, long since, float yaw, String model, Vec3 goal,
+                             int validBrushTicks)
+        implements InteractionSnapshot {
+    public GroomingPacket(FriendlyByteBuf buf) {
+        this(buf.readUUID(), buf.readUUID(), new MaidRef(buf), buf.readUUID(), buf.readInt(), buf.readInt(),
+                buf.readFloat(), buf.readBoolean(), buf.readLong(), buf.readFloat(), buf.readUtf(256),
+                new Vec3(buf.readDouble(), buf.readDouble(), buf.readDouble()), buf.readVarInt());
+    }
+
+    public void encode(FriendlyByteBuf buf) {
+        buf.writeUUID(session);
+        buf.writeUUID(player);
+        target.encode(buf);
+        buf.writeUUID(chair);
+        buf.writeInt(phase);
+        buf.writeInt(revision);
+        buf.writeFloat(rotation);
+        buf.writeBoolean(rotationBlocked);
+        buf.writeLong(since);
+        buf.writeFloat(yaw);
+        buf.writeUtf(model, 256);
+        buf.writeDouble(goal.x);
+        buf.writeDouble(goal.y);
+        buf.writeDouble(goal.z);
+        buf.writeVarInt(validBrushTicks);
+    }
+
+    public GroomingPacket ended() {
+        return new GroomingPacket(session, player, target, chair, -1, revision, rotation, rotationBlocked,
+                since, yaw, model, goal, validBrushTicks);
+    }
+
+    public UUID maid() {
+        return target.uuid();
+    }
+
+    @Override
+    public UUID token() {
+        return session;
+    }
+
+    @Override
+    public boolean active() {
+        return phase >= 0;
+    }
+
+    @Override
+    public void update(EntityMaid maid) {
+        GroomingClient.receive(this);
+    }
 }

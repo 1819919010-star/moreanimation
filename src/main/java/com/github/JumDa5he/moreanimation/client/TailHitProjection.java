@@ -1,6 +1,7 @@
 package com.github.JumDa5he.moreanimation.client;
 
 import com.github.JumDa5he.moreanimation.MoreAnimation;
+import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
 import com.mojang.blaze3d.systems.RenderSystem;
 import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
@@ -20,7 +21,26 @@ import java.util.*;
 public final class TailHitProjection {
     public record ModelKey(Object runtime,Object texture) {}
     public record Target(String id, Vec3 center, AABB fluff, double x, double y, double radius,
-                         double depth, List<AABB> grabVolumes) {}
+                         double depth, List<AABB> grabVolumes, List<Vec3> corners, Basis basis) {}
+    public record Basis(Vec3 origin, Matrix4f linear) {
+        Vec3 axis(float x,float y,float z) {
+            var v=linear.transformDirection(new Vector3f(x,y,z));return new Vec3(v.x,v.y,v.z).normalize();
+        }
+        Vec3 movePoint(Vec3 point,Basis next) {
+            Vec3 d=point.subtract(origin);
+            var v=new Matrix4f(linear).invert().transformDirection(new Vector3f((float)d.x,(float)d.y,(float)d.z));
+            next.linear.transformDirection(v);return next.origin.add(v.x,v.y,v.z);
+        }
+    }
+    private record Frame(Matrix4f inverseProjection,Matrix4f inverseView,Vec3 camera,Object level,
+                         UUID entity,int width,int height,int pixelsX,int pixelsY) {}
+    public record Grab(String tail,Vec3 point,Vec3 normal,Vec3 origin,Basis basis,Frame frame,boolean precise) {
+        // 原尾巴以 rotationY - yaw 应用，正偏航对应父级负 X，保留既有拖动方向。
+        public Vec3 right(){return basis.axis(-1,0,0);}
+        public Vec3 up(){return basis.axis(0,1,0);}
+    }
+    private static final int[][] FACES={{0,2,6,4},{1,5,7,3},{0,4,5,1},{2,3,7,6},{0,1,3,2},{4,6,7,5}};
+    private static Frame frame;
     private static List<Target> targets=List.of();
     private static final Matrix4f VIEW_INVERSE = new Matrix4f();
     private static Vec3 cameraOrigin=Vec3.ZERO;
@@ -35,21 +55,31 @@ public final class TailHitProjection {
         VIEW_INVERSE.set(event.getPoseStack().last().pose()).invert();
         cameraOrigin=Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
     }
-    public static void clear() { targets=List.of(); capturedId=-1; identity=null; form=null; }
+    public static void clear() { targets=List.of(); capturedId=-1; identity=null; form=null; frame=null; }
     public static void capture(int id,Object model,TailGroups.Layout layout,Map<String,List<Vector3f>> parts) {
-        if(!TailInteractionState.wantsAnchors(id))return;
+        capture(id,model,layout,parts,Map.of());
+    }
+    public static void capture(int id,Object model,TailGroups.Layout layout,Map<String,List<Vector3f>> parts,
+                               Map<String,Matrix4f> parents) {
+        if(!StandingHandRenderSpace.worldPass()||!TailInteractionState.wantsAnchors(id))return;
         var mc=Minecraft.getInstance();
+        if(mc.level==null||!(mc.level.getEntity(id) instanceof EntityMaid maid))return;
         int w=mc.getWindow().getGuiScaledWidth(), h=mc.getWindow().getGuiScaledHeight();
         Matrix4f projection=new Matrix4f(RenderSystem.getProjectionMatrix()).mul(RenderSystem.getModelViewMatrix());
+        if(!projection.isFinite()||Math.abs(projection.determinant())<1e-9||!VIEW_INVERSE.isFinite())return;
+        Frame next=new Frame(new Matrix4f(projection).invert(),new Matrix4f(VIEW_INVERSE),cameraOrigin,mc.level,
+                maid.getUUID(),w,h,mc.getWindow().getWidth(),mc.getWindow().getHeight());
         List<Target> result=new ArrayList<>(); List<String> visibleGroups=new ArrayList<>();
         for(var group:layout.groups()) {
             List<AABB> volumes=new ArrayList<>();
+            List<Vec3> corners=new ArrayList<>();
             AABB fluff=null; List<Vector3f> fluffPoints=null; double best=-1;
             for(int i=0;i<group.chain().size();i++) {
                 List<Vector3f> points=parts.get(group.chain().get(i));
                 if(points==null||points.isEmpty())continue;
                 AABB box=worldBounds(points); if(box==null)continue;
                 volumes.add(box);
+                for(var p:points)corners.add(world(p));
 
 
                 if(group.chain().size()>2 && i==0)continue;
@@ -78,17 +108,25 @@ public final class TailHitProjection {
             if(!Double.isFinite(r))continue;
             Vec3 world=world(mid);
             result.add(new Target(group.id(),world,fluff,center[0],center[1],r,
-                    world.distanceTo(cameraOrigin),List.copyOf(volumes)));
+                    world.distanceTo(cameraOrigin),List.copyOf(volumes),List.copyOf(corners),basis(parents.get(group.id()))));
         }
 
         String visible=visibleGroups.stream().sorted().reduce("",(a,b)->a+"/"+b);
-        if(identity!=null && (!Objects.equals(identity,model) || !Objects.equals(form,visible))) {
+        if(identity!=null && (!Objects.equals(identity,model) || !Objects.equals(form,visible)
+                ||frame!=null&&(frame.level!=next.level||!frame.entity.equals(next.entity)))) {
             TailInteractionState.modelChanged();
             clear();return;
         }
         if(identity==null && !result.isEmpty()){identity=model;form=visible;}
-        targets=List.copyOf(result);capturedAt=Util.getMillis();capturedId=id;width=w;height=h;
+        targets=List.copyOf(result);frame=next;capturedAt=Util.getMillis();capturedId=id;width=w;height=h;
         if(result.size()==1)TailInteractionState.selectDefault(result.get(0).id());
+    }
+    private static Basis basis(Matrix4f parent) {
+        if(parent==null)return null;
+        Matrix4f m=new Matrix4f(VIEW_INVERSE).mul(parent);
+        if(!m.isFinite()||Math.abs(m.determinant())<1e-9)return null;
+        Vec3 origin=cameraOrigin.add(m.m30(),m.m31(),m.m32());
+        m.setTranslation(0,0,0);return new Basis(origin,m);
     }
     private static Vec3 world(Vector3f p) {
         Vector3f v=VIEW_INVERSE.transformPosition(new Vector3f(p));
@@ -108,8 +146,9 @@ public final class TailHitProjection {
     }
     public static List<Target> current() {
         var mc=Minecraft.getInstance();
-        return TailInteractionState.wantsAnchors(capturedId)&&Util.getMillis()-capturedAt<350
-                &&width==mc.getWindow().getGuiScaledWidth()&&height==mc.getWindow().getGuiScaledHeight()?targets:List.of();
+        return TailInteractionState.wantsAnchors(capturedId)&&Util.getMillis()-capturedAt<350&&frame!=null
+                &&frame.level==mc.level&&mc.level!=null&&mc.level.getEntity(capturedId) instanceof EntityMaid maid
+                &&frame.entity.equals(maid.getUUID())&&windowMatches(frame)?targets:List.of();
     }
     public static Target find(String id) {return current().stream().filter(t->t.id.equals(id)).findFirst().orElse(null);}
     public static boolean stale() {return Util.getMillis()-capturedAt>1000;}
@@ -122,19 +161,53 @@ public final class TailHitProjection {
         }
         if(chosen!=null)return chosen;
 
-        Vec3 start=Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
-        Vec3 end=start.add(ray(x,y).scale(12));best=Double.POSITIVE_INFINITY;
+        var ray=ray(x,y);if(ray==null)return null;
+        Vec3 start=ray.origin(),end=start.add(ray.direction().scale(12));best=Double.POSITIVE_INFINITY;
         for(var t:current())for(var box:t.grabVolumes){var hit=box.inflate(.025).clip(start,end);
             if(hit.isPresent()){double d=hit.get().distanceToSqr(start);if(d<best){best=d;chosen=t;}}}
         return chosen;
     }
-    public static Vec3 ray(double x,double y) {
-        var mc=Minecraft.getInstance();var c=mc.gameRenderer.getMainCamera();
-        double w=mc.getWindow().getGuiScaledWidth(),h=mc.getWindow().getGuiScaledHeight();
-        double tan=Math.tan(Math.toRadians(mc.options.fov().get())*.5);
-        var f=c.getLookVector();var u=c.getUpVector();var l=c.getLeftVector();
-        return new Vec3(f.x,f.y,f.z).add(new Vec3(-l.x,-l.y,-l.z).scale((x/w*2-1)*tan*w/h))
-                .add(new Vec3(u.x,u.y,u.z).scale((1-y/h*2)*tan)).normalize();
+    public static TailGrabMath.Ray ray(double x,double y) {
+        if(current().isEmpty())return null;
+        // 鼠标与热点同为 GUI 坐标，只在反投影时归一化一次；不读取设置项 FOV。
+        return TailGrabMath.ray(frame.inverseProjection,frame.inverseView,frame.camera,x,y,width,height);
+    }
+    private static boolean windowMatches(Frame f) {
+        var w=Minecraft.getInstance().getWindow();
+        return f.width==w.getGuiScaledWidth()&&f.height==w.getGuiScaledHeight()
+                &&f.pixelsX==w.getWidth()&&f.pixelsY==w.getHeight();
+    }
+    public static boolean invalid(Grab grab) {
+        return grab==null||frame==null||!windowMatches(grab.frame)||grab.frame.level!=frame.level
+                ||!grab.frame.entity.equals(frame.entity)||find(grab.tail)==null;
+    }
+    public static boolean needsRebase(Grab grab) {
+        var t=find(grab.tail);if(t==null||t.basis==null)return true;
+        return frame.camera.distanceToSqr(grab.frame.camera)>1e-8
+                ||!frame.inverseProjection.equals(grab.frame.inverseProjection,1e-5f)
+                ||!frame.inverseView.equals(grab.frame.inverseView,1e-5f)
+                ||t.basis.origin.distanceToSqr(grab.basis.origin)>1e-8
+                ||!t.basis.linear.equals(grab.basis.linear,1e-5f);
+    }
+    public static Grab grab(Target target,double x,double y,Grab previous) {
+        var ray=ray(x,y);var centerRay=ray(width*.5,height*.5);
+        if(ray==null||centerRay==null||target.basis==null)return null;
+        Vec3 point=target.center;boolean precise=false;
+        if(previous!=null)point=previous.basis.movePoint(previous.point,target.basis);
+        else {
+            double best=Double.POSITIVE_INFINITY;var p=target.corners;
+            for(int i=0;i+7<p.size();i+=8)for(var face:FACES){
+                best=Math.min(best,TailGrabMath.triangle(ray,p.get(i+face[0]),p.get(i+face[1]),p.get(i+face[2])));
+                best=Math.min(best,TailGrabMath.triangle(ray,p.get(i+face[0]),p.get(i+face[2]),p.get(i+face[3])));
+            }
+            if(Double.isFinite(best)){point=ray.origin().add(ray.direction().scale(best));precise=true;}
+        }
+        // 宽容圈选中但未击中表面时，保留中心深度的平面参考，不声称它是表面命中。
+        Vec3 normal=centerRay.direction(),origin=TailGrabMath.plane(ray,point,normal);
+        return origin==null?null:new Grab(target.id,point,normal,origin,target.basis,frame,previous==null?precise:previous.precise);
+    }
+    public static Vec3 drag(Grab grab,double x,double y) {
+        return TailGrabMath.plane(ray(x,y),grab.point,grab.normal);
     }
     public static void draw(GuiGraphics g,double x,double y) {
         Target hovered=TailInteractionState.isSniffing()?null:hit(x,y);

@@ -1,10 +1,42 @@
 package com.github.JumDa5he.moreanimation.compat.network;
+
+import com.github.JumDa5he.moreanimation.client.StandingHandClient;
+import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
 import net.minecraft.network.FriendlyByteBuf;
-import net.minecraftforge.network.NetworkEvent;
+
 import java.util.UUID;
-import java.util.function.Supplier;
-public record StandingHandStatePacket(UUID session,UUID player,UUID maid,int phase,long since,float yaw){
- public StandingHandStatePacket(FriendlyByteBuf b){this(b.readUUID(),b.readUUID(),b.readUUID(),b.readInt(),b.readLong(),b.readFloat());}
- public void encode(FriendlyByteBuf b){b.writeUUID(session);b.writeUUID(player);b.writeUUID(maid);b.writeInt(phase);b.writeLong(since);b.writeFloat(yaw);}
- public void handle(Supplier<NetworkEvent.Context> c){c.get().enqueueWork(()->com.github.JumDa5he.moreanimation.client.StandingHandClient.receive(this));c.get().setPacketHandled(true);}
+
+public record StandingHandStatePacket(UUID session, UUID player, MaidRef target, int phase, long since, float yaw)
+        implements InteractionSnapshot {
+    public StandingHandStatePacket(FriendlyByteBuf buf) {
+        this(buf.readUUID(), buf.readUUID(), new MaidRef(buf), buf.readInt(), buf.readLong(), buf.readFloat());
+    }
+
+    public void encode(FriendlyByteBuf buf) {
+        buf.writeUUID(session);
+        buf.writeUUID(player);
+        target.encode(buf);
+        buf.writeInt(phase);
+        buf.writeLong(since);
+        buf.writeFloat(yaw);
+    }
+
+    public UUID maid() {
+        return target.uuid();
+    }
+
+    @Override
+    public UUID token() {
+        return session;
+    }
+
+    @Override
+    public boolean active() {
+        return phase >= 0;
+    }
+
+    @Override
+    public void update(EntityMaid maid) {
+        StandingHandClient.receive(this);
+    }
 }

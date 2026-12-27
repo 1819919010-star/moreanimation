@@ -1,21 +1,21 @@
 package com.github.JumDa5he.moreanimation.client;
 
 import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
-public final class FaceInteractionScreen extends Screen {
-    private boolean closingFromServer;
+import java.util.UUID;
+
+public final class FaceInteractionScreen extends MaidInteractionScreen {
     private boolean showHitZones;
 
-    public FaceInteractionScreen() {
-        super(Component.translatable("gui.moreanimation.face_interaction"));
+    public FaceInteractionScreen(UUID token) {
+        super(Component.translatable("gui.moreanimation.face_interaction"), token, FaceInteractionState::screenRemoved);
     }
 
     @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
         FaceInteractionState.updatePointer(mouseX, mouseY);
-        if(showHitZones)FaceHitProjection.drawDebug(graphics);
+        if (showHitZones) FaceHitProjection.drawDebug(graphics);
         FaceInteractionState.HoverZone zone = FaceInteractionState.hoverZone();
         if (zone != FaceInteractionState.HoverZone.NONE) {
             int color = FaceInteractionState.hoveredHitZone().eye() ? 0xFFFF7777
@@ -47,7 +47,7 @@ public final class FaceInteractionScreen extends Screen {
     @Override
     public boolean mouseReleased(double mouseX, double mouseY, int button) {
         if (button == 0 && FaceInteractionState.isPointerDown()) {
-            FaceInteractionState.releasePointer(mouseX,mouseY);
+            FaceInteractionState.releasePointer(mouseX, mouseY);
             return true;
         }
         return super.mouseReleased(mouseX, mouseY, button);
@@ -55,7 +55,10 @@ public final class FaceInteractionScreen extends Screen {
 
     @Override
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
-        if(keyCode==org.lwjgl.glfw.GLFW.GLFW_KEY_F8){showHitZones=!showHitZones;return true;}
+        if (keyCode == org.lwjgl.glfw.GLFW.GLFW_KEY_F8) {
+            showHitZones = !showHitZones;
+            return true;
+        }
         if (ClientKeyMappings.FACE_INTERACTION.matches(keyCode, scanCode)) {
             onClose();
             return true;
@@ -63,25 +66,4 @@ public final class FaceInteractionScreen extends Screen {
         return super.keyPressed(keyCode, scanCode, modifiers);
     }
 
-    @Override
-    public void onClose() {
-        if (!closingFromServer) FaceInteractionState.requestStop();
-        super.onClose();
-    }
-
-    public void closeFromServer() {
-        closingFromServer = true;
-        if (minecraft != null) minecraft.setScreen(null);
-    }
-
-    @Override
-    public void removed() {
-        if(!closingFromServer) FaceInteractionState.requestStop();
-        super.removed();
-    }
-
-    @Override
-    public boolean isPauseScreen() {
-        return false;
-    }
 }

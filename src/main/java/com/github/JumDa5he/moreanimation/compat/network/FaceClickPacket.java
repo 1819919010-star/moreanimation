@@ -2,16 +2,24 @@ package com.github.JumDa5he.moreanimation.compat.network;
 
 import com.github.JumDa5he.moreanimation.compat.event.FaceInteractionEvent;
 import net.minecraft.network.FriendlyByteBuf;
-import net.minecraftforge.network.NetworkEvent;
-import java.util.function.Supplier;
+import net.minecraft.server.level.ServerPlayer;
 
-public record FaceClickPacket(int maidId, byte phase, float x, float y) {
-    public static final byte PRESS=0, RELEASE=1, CANCEL=2;
-    public FaceClickPacket(FriendlyByteBuf b) { this(b.readVarInt(),b.readByte(),b.readFloat(),b.readFloat()); }
-    public void encode(FriendlyByteBuf b) { b.writeVarInt(maidId);b.writeByte(phase);b.writeFloat(x);b.writeFloat(y); }
-    public void handle(Supplier<NetworkEvent.Context> supplier) {
-        var context=supplier.get();
-        context.enqueueWork(()->{if(context.getSender()!=null) FaceInteractionEvent.receiveClick(context.getSender(),this);});
-        context.setPacketHandled(true);
+public record FaceClickPacket(SessionInput.Sample sample, byte phase, float x, float y) implements SessionInput {
+    public static final byte PRESS = 0, RELEASE = 1, CANCEL = 2;
+
+    public FaceClickPacket(FriendlyByteBuf buf) {
+        this(new Sample(buf), buf.readByte(), buf.readFloat(), buf.readFloat());
+    }
+
+    public void encode(FriendlyByteBuf buf) {
+        sample.encode(buf);
+        buf.writeByte(phase);
+        buf.writeFloat(x);
+        buf.writeFloat(y);
+    }
+
+    @Override
+    public void apply(ServerPlayer player) {
+        FaceInteractionEvent.receiveClick(player, this);
     }
 }

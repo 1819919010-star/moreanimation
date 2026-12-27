@@ -1,43 +1,27 @@
 package com.github.JumDa5he.moreanimation.compat.network;
 
-import net.minecraft.client.Minecraft;
 import net.minecraft.network.FriendlyByteBuf;
-import net.minecraft.world.entity.Entity;
-import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
 import net.minecraftforge.network.NetworkEvent;
 
 import java.util.function.Supplier;
 
-public class HuggingSyncPacket {
-    private static final String TAG_HUGGING = "moreanimation_hugging";
-
-    private final int entityId;
-    private final boolean hugging;
-
-    public HuggingSyncPacket(int entityId, boolean hugging) {
-        this.entityId = entityId;
-        this.hugging = hugging;
+/**
+ * 供旧版联动使用，参见 {@link LegacyInteractionFlag}。
+ */
+public class HuggingSyncPacket extends LegacyInteractionFlag {
+    public HuggingSyncPacket(int entityId, boolean active) {
+        super("moreanimation_hugging", entityId, active);
     }
 
-    public HuggingSyncPacket(FriendlyByteBuf buf) {
-        this.entityId = buf.readInt();
-        this.hugging = buf.readBoolean();
+    public HuggingSyncPacket(FriendlyByteBuf buffer) {
+        this(buffer.readInt(), buffer.readBoolean());
     }
 
-    public void encode(FriendlyByteBuf buf) {
-        buf.writeInt(entityId);
-        buf.writeBoolean(hugging);
+    public void encode(FriendlyByteBuf buffer) {
+        encodeFlag(buffer);
     }
 
-    public void handle(Supplier<NetworkEvent.Context> ctx) {
-        ctx.get().enqueueWork(() -> {
-            if (Minecraft.getInstance().level == null) return;
-            Entity entity = Minecraft.getInstance().level.getEntity(entityId);
-            if (entity instanceof EntityMaid) {
-                var data = entity.getPersistentData();
-                data.putBoolean(TAG_HUGGING, hugging);
-            }
-        });
-        ctx.get().setPacketHandled(true);
+    public void handle(Supplier<NetworkEvent.Context> context) {
+        deliverFlag(context);
     }
 }

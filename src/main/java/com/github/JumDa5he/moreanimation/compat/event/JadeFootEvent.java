@@ -49,6 +49,7 @@ public final class JadeFootEvent {
         } else if (isBehind(maid, player)) {
             if (MaidAnimationData.start(maid, "kick_butt", MaidAnimationData.duration("kick_butt"),
                     MaidAnimationData.PRIORITY_KICK_BUTT, false)) {
+                ItemInteractionMoodEvent.buttKicked(maid, player);
                 showKickBubble(maid, player, "moreanimation.dialogue.kick_butt.",
                         "moreanimation.dialogue.kick_butt.stranger.");
             }
@@ -82,6 +83,7 @@ public final class JadeFootEvent {
         applyLaunchVelocity(maid, direction);
         LAUNCHED.put(maid.getUUID(), new LaunchState(
                 maid.level().dimension(), maid.position(), direction, launchFacingYaw, now));
+        ItemInteractionMoodEvent.footLaunched(maid, player);
         showKickBubble(maid, player, "moreanimation.dialogue.kick_launch.",
                 "moreanimation.dialogue.kick_launch.stranger.");
     }

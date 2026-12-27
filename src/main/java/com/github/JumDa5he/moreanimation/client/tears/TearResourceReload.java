@@ -12,7 +12,8 @@ import net.minecraftforge.fml.common.Mod;
 public final class TearResourceReload {
     @SubscribeEvent public static void register(RegisterClientReloadListenersEvent event) {
         event.registerReloadListener((ResourceManagerReloadListener) manager -> Minecraft.getInstance().execute(()-> {
-            LocalTears.clear();TearProfile.clear();YsmTearAnchors.clear();
+            LocalTears.reload();TearProfile.clear();YsmTearAnchors.clear();
+            com.github.JumDa5he.moreanimation.facecake.FaceCakeRenderer.clear();
         }));
     }
 }

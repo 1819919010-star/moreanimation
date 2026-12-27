@@ -5,8 +5,12 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
+import com.google.gson.stream.JsonReader;
+import java.io.IOException;
 import java.io.Reader;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -14,55 +18,106 @@ import java.util.Map;
 import java.util.NavigableMap;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.function.BiConsumer;
 
 public final class YsmAnimationClip {
-    private record Keyframe(YsmKeyframeExpression.Value[] value, boolean catmullRom) {
-        float[] sample(YsmKeyframeExpression.Context context) {
-            float[] result = new float[3];
-            for (int axis = 0; axis < 3; axis++) {
-                result[axis] = (float) value[axis].get(context);
-                if (!Float.isFinite(result[axis])) throw new IllegalArgumentException("Non-finite evaluated keyframe");
-            }
+    private record Keyframe(YsmKeyframeExpression.Value[] pre, YsmKeyframeExpression.Value[] post, boolean catmullRom) {
+        float value(YsmKeyframeExpression.Context context, boolean incoming, int axis) {
+            float result = (float) (incoming ? pre : post)[axis].get(context);
+            if (!Float.isFinite(result)) throw new IllegalArgumentException("关键帧求值结果无效");
             return result;
         }
     }
 
-    public record Channel(String bone, int offset, NavigableMap<Double, Keyframe> keys) {
+    /**
+     * 解析阶段排好时间，逐帧查找无需装箱，也不为插值两端创建临时数组。
+     */
+    public static final class Channel {
+        private final String bone;
+        private final int offset;
+        private final double[] times;
+        private final Keyframe[] frames;
+
+        public Channel(String bone, int offset, NavigableMap<Double, Keyframe> keys) {
+            this.bone = bone;
+            this.offset = offset;
+            times = new double[keys.size()];
+            frames = new Keyframe[keys.size()];
+            int index = 0;
+            for (var entry : keys.entrySet()) {
+                times[index] = entry.getKey();
+                frames[index++] = entry.getValue();
+            }
+        }
+
+        public String bone() {
+            return bone;
+        }
+
+        float initialValue(YsmKeyframeExpression.Context context, int axis) {
+            return frames[0].value(context, false, axis);
+        }
+
+        public int offset() {
+            return offset;
+        }
+
+        /**
+         * 保留原来的查询接口，调用方无法改写正在播放的关键帧。
+         */
+        public NavigableMap<Double, Keyframe> keys() {
+            var copy = new TreeMap<Double, Keyframe>();
+            for (int i = 0; i < times.length; i++) copy.put(times[i], frames[i]);
+            return Collections.unmodifiableNavigableMap(copy);
+        }
+
         public float[] sample(double seconds) {
             return sample(seconds, 20, 20);
         }
 
         public float[] sample(double seconds, double health, double maxHealth) {
-            var context = new YsmKeyframeExpression.Context(seconds, health, maxHealth);
-            var left = keys.floorEntry(seconds);
-            var right = keys.ceilingEntry(seconds);
-            if (left == null) return keys.firstEntry().getValue().sample(context);
-            if (right == null) return keys.lastEntry().getValue().sample(context);
-            if (left.getKey().equals(right.getKey())) return left.getValue().sample(context);
-            double fraction = (seconds - left.getKey()) / (right.getKey() - left.getKey());
-            float[] leftValue = left.getValue().sample(context);
-            float[] rightValue = right.getValue().sample(context);
             float[] result = new float[3];
-            if (left.getValue().catmullRom() || right.getValue().catmullRom()) {
-                var before = keys.lowerEntry(left.getKey());
-                var after = keys.higherEntry(right.getKey());
-                float[] p0 = before == null ? leftValue : before.getValue().sample(context);
-                float[] p3 = after == null ? rightValue : after.getValue().sample(context);
-                double squared = fraction * fraction;
-                double cubed = squared * fraction;
-                for (int axis = 0; axis < 3; axis++) {
-                    result[axis] = (float) (0.5 * ((2 * leftValue[axis])
-                            + (-p0[axis] + rightValue[axis]) * fraction
-                            + (2 * p0[axis] - 5 * leftValue[axis] + 4 * rightValue[axis] - p3[axis]) * squared
-                            + (-p0[axis] + 3 * leftValue[axis] - 3 * rightValue[axis] + p3[axis]) * cubed));
-                }
-                return result;
-            }
-            for (int axis = 0; axis < 3; axis++) {
-                result[axis] = (float) (leftValue[axis]
-                        + fraction * (rightValue[axis] - leftValue[axis]));
-            }
+            sampleInto(new YsmKeyframeExpression.Context(seconds, health, maxHealth), result, 0);
             return result;
+        }
+
+        void sampleInto(YsmKeyframeExpression.Context context, float[] output, int start) {
+            double time = context.animationTime();
+            int hit = Arrays.binarySearch(times, time);
+            int right = -hit - 1;
+            if (hit >= 0 || right == 0 || right == times.length) {
+                int index = hit >= 0 ? hit : right == 0 ? 0 : times.length - 1;
+                for (int axis = 0; axis < 3; axis++) {
+                    output[start + axis] = frames[index].value(context, hit < 0 && right == 0, axis);
+                }
+                return;
+            }
+            int left = right - 1;
+            double fraction = (time - times[left]) / (times[right] - times[left]);
+            boolean curved = frames[left].catmullRom || frames[right].catmullRom;
+            for (int axis = 0; axis < 3; axis++) {
+                // 在两个关键帧之间，从左帧的 post 插值到右帧的 pre，到达右帧再切换。
+                float a = frames[left].value(context, false, axis);
+                float b = frames[right].value(context, true, axis);
+                float value;
+                if (curved) {
+                    float before = left == 0 ? a : frames[left - 1].value(context, false, axis);
+                    float after = right + 1 == times.length ? b : frames[right + 1].value(context, true, axis);
+                    value = catmullRom(before, a, b, after, fraction);
+                } else {
+                    value = (float) (a + fraction * (b - a));
+                }
+                if (!Float.isFinite(value)) throw new IllegalArgumentException("插值结果无效");
+                output[start + axis] = value;
+            }
+        }
+
+        private static float catmullRom(float before, float a, float b, float after, double t) {
+            double t2 = t * t;
+            double t3 = t2 * t;
+            return (float) (0.5 * (2 * a + (-before + b) * t
+                    + (2 * before - 5 * a + 4 * b - after) * t2
+                    + (-before + 3 * a - 3 * b + after) * t3));
         }
     }
 
@@ -79,12 +134,14 @@ public final class YsmAnimationClip {
     }
 
     public static Map<String, YsmAnimationClip> read(Reader reader, Set<String> actions) {
-        return read(reader, actions, (action, error) -> { throw error; });
+        return read(reader, actions, (action, error) -> {
+            throw error;
+        });
     }
 
 
     public static Map<String, YsmAnimationClip> read(Reader reader, Set<String> actions,
-            java.util.function.BiConsumer<String, RuntimeException> onError) {
+                                                     BiConsumer<String, RuntimeException> onError) {
         JsonObject animations = JsonParser.parseReader(reader).getAsJsonObject().getAsJsonObject("animations");
         Map<String, YsmAnimationClip> clips = new LinkedHashMap<>();
         for (String action : actions) {
@@ -97,6 +154,38 @@ public final class YsmAnimationClip {
             }
         }
         return Map.copyOf(clips);
+    }
+
+    /** 首次碰撞和牵手只预读少数动作，其他大段关键帧留待原有片段库按需处理。 */
+    static Map<String, YsmAnimationClip> readSelected(Reader reader, Set<String> actions,
+                                                      BiConsumer<String, RuntimeException> onError) throws IOException {
+        var in = new JsonReader(reader);
+        in.setLenient(true);
+        Map<String, YsmAnimationClip> result = new LinkedHashMap<>();
+        in.beginObject();
+        while (in.hasNext()) {
+            if (!"animations".equals(in.nextName())) {
+                in.skipValue();
+                continue;
+            }
+            in.beginObject();
+            while (in.hasNext()) {
+                String id = in.nextName();
+                if (!actions.contains(id)) {
+                    in.skipValue();
+                    continue;
+                }
+                var json = JsonParser.parseReader(in);
+                try {
+                    result.put(id, parse(id, json.getAsJsonObject()));
+                } catch (RuntimeException error) {
+                    onError.accept(id, error);
+                }
+            }
+            in.endObject();
+        }
+        in.endObject();
+        return Map.copyOf(result);
     }
 
     private static YsmAnimationClip parse(String action, JsonObject clip) {
@@ -161,22 +250,24 @@ public final class YsmAnimationClip {
     }
 
     private static Keyframe keyframe(String action, JsonElement element) {
-        if (!element.isJsonObject()) return new Keyframe(vector(action, element), false);
+        if (!element.isJsonObject()) {
+            var value = vector(action, element);
+            return new Keyframe(value, value, false);
+        }
         JsonObject object = element.getAsJsonObject();
-        if (!object.has("post") || !object.has("lerp_mode")
-                || !"catmullrom".equals(object.get("lerp_mode").getAsString())) {
-            throw new IllegalArgumentException("Unsupported complex keyframe in " + action);
-        }
-        // Blockbench 可同时导出相同的前后值；这仍是连续关键帧，不改变原有插值。
-        if (object.has("pre") && !object.get("pre").equals(object.get("post"))) {
-            throw new IllegalArgumentException("Unsupported discontinuous keyframe in " + action);
-        }
+        if (!object.has("pre") && !object.has("post"))
+            throw new IllegalArgumentException("Missing keyframe value in " + action);
+        String interpolation = object.has("lerp_mode") ? object.get("lerp_mode").getAsString() : "linear";
+        if (!"linear".equals(interpolation) && !"catmullrom".equals(interpolation))
+            throw new IllegalArgumentException("Unsupported interpolation in " + action + ": " + interpolation);
         for (String key : object.keySet()) {
             if (!Set.of("pre", "post", "lerp_mode").contains(key)) {
                 throw new IllegalArgumentException("Unsupported complex keyframe property in " + action + ": " + key);
             }
         }
-        return new Keyframe(vector(action, object.get("post")), true);
+        var pre = vector(action, object.has("pre") ? object.get("pre") : object.get("post"));
+        var post = object.has("post") ? vector(action, object.get("post")) : pre;
+        return new Keyframe(pre, post, "catmullrom".equals(interpolation));
     }
 
     private static YsmKeyframeExpression.Value[] vector(String action, JsonElement element) {

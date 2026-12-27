@@ -1,28 +1,30 @@
 package com.github.JumDa5he.moreanimation.client;
 
-import net.minecraft.Util;
-import net.minecraft.resources.ResourceLocation;
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.resources.sounds.SimpleSoundInstance;
-import net.minecraft.sounds.SoundEvents;
+import com.github.JumDa5he.moreanimation.core.ModResources;
 import com.mojang.math.Axis;
+import net.minecraft.Util;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.resources.sounds.SimpleSoundInstance;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.sounds.SoundEvents;
 import net.minecraft.util.Mth;
-
 
 public final class SlapComboHud {
     private static final SlapComboState STATE = new SlapComboState();
     private static final long FADE_MS = 350;
     private static final float MILESTONE_SOUND_VOLUME = 1.0f;
     private static final int CELEBRATION_PARTICLES_PER_SIDE = 64;
-    private static final ResourceLocation DISPLAY_FONT = new ResourceLocation("moreanimation", "combo_display");
+    private static final ResourceLocation DISPLAY_FONT = ModResources.id("combo_display");
     private static final float COMBO_BASE_SCALE = 1.75f;
     private static final float MILESTONE_BASE_SCALE = 2.6f;
     private static final SlapMilestoneState MILESTONE = new SlapMilestoneState();
 
-    private SlapComboHud() {}
+    private SlapComboHud() {
+    }
+
     public static void confirm() {
         long now = Util.getMillis();
         int combo = STATE.confirm(now);
@@ -31,7 +33,11 @@ public final class SlapComboHud {
                     SimpleSoundInstance.forUI(SoundEvents.UI_TOAST_CHALLENGE_COMPLETE, 1.0f, MILESTONE_SOUND_VOLUME));
         }
     }
-    public static void clear() { STATE.clear(); MILESTONE.clear(); }
+
+    public static void clear() {
+        STATE.clear();
+        MILESTONE.clear();
+    }
 
     public static void render(GuiGraphics graphics, Font font, int width, int height) {
         long now = Util.getMillis();
@@ -72,24 +78,24 @@ public final class SlapComboHud {
 
         for (int side : new int[]{-1, 1}) {
             for (int band = 0; band < 8; band++) {
-                int alpha = (int) (65 * (1-progress) * (1-band/8f));
-                int color = (alpha << 24) | Mth.hsvToRgb(((now % 2400)/2400f + band*.055f) % 1, .7f, 1);
+                int alpha = (int) (65 * (1 - progress) * (1 - band / 8f));
+                int color = (alpha << 24) | Mth.hsvToRgb(((now % 2400) / 2400f + band * .055f) % 1, .7f, 1);
                 int edge = band * 2;
-                graphics.fill(side < 0 ? edge : width-edge-2, 0,
-                        side < 0 ? edge+2 : width-edge, height, color);
+                graphics.fill(side < 0 ? edge : width - edge - 2, 0,
+                        side < 0 ? edge + 2 : width - edge, height, color);
             }
             for (int i = 0; i < CELEBRATION_PARTICLES_PER_SIDE; i++) {
                 long delay = i % 4 * 55L;
                 if (age < delay) continue;
-                float t = (age-delay) / (float) (SlapMilestoneState.EFFECT_DURATION_MS-delay);
-                float travel = 1 - (1-t) * (1-t);
+                float t = (age - delay) / (float) (SlapMilestoneState.EFFECT_DURATION_MS - delay);
+                float travel = 1 - (1 - t) * (1 - t);
                 float seed = ((i * 37 + (side + 1) * 11) % 97) / 97f;
                 float distance = (0.12f + seed * 0.20f) * width * travel;
                 float x = side < 0 ? 4 + distance : width - 4 - distance;
                 float y = height * (0.07f + ((i * 19) % 86) / 100f)
-                        - height * (0.04f+seed*.08f) * (float) Math.sin(t * Math.PI)
-                        + t*t*height*.09f;
-                int alpha = Math.max(0, (int) (245 * Math.pow(1-t, .85)));
+                        - height * (0.04f + seed * .08f) * (float) Math.sin(t * Math.PI)
+                        + t * t * height * .09f;
+                int alpha = Math.max(0, (int) (245 * Math.pow(1 - t, .85)));
                 float hue = ((now % 2400) / 2400f + seed) % 1;
                 int color = (alpha << 24) | Mth.hsvToRgb(hue, 0.62f, 1);
                 graphics.pose().pushPose();
@@ -97,14 +103,14 @@ public final class SlapComboHud {
                 graphics.pose().mulPose(Axis.ZP.rotationDegrees(i * 31 + side * t * 240));
                 if (i % 4 == 0) {
 
-                    graphics.fill(-2, -7, 2, 7, ((alpha/4)<<24) | (color & 0xFFFFFF));
-                    graphics.fill(-7, -2, 7, 2, ((alpha/4)<<24) | (color & 0xFFFFFF));
+                    graphics.fill(-2, -7, 2, 7, ((alpha / 4) << 24) | (color & 0xFFFFFF));
+                    graphics.fill(-7, -2, 7, 2, ((alpha / 4) << 24) | (color & 0xFFFFFF));
                     graphics.fill(-1, -5, 1, 5, color);
                     graphics.fill(-5, -1, 5, 1, color);
                     graphics.fill(-1, -1, 1, 1, (alpha << 24) | 0xFFF5DF);
                 } else if (i % 4 == 1) {
 
-                    graphics.fill(-8, -1, 0, 1, ((alpha/3)<<24) | (color & 0xFFFFFF));
+                    graphics.fill(-8, -1, 0, 1, ((alpha / 3) << 24) | (color & 0xFFFFFF));
                     graphics.fill(-2, -1, 3, 2, color);
                 } else if (i % 4 == 2) {
                     graphics.fill(-2, -4, 2, 4, color);
@@ -142,7 +148,7 @@ public final class SlapComboHud {
             graphics.drawString(font, line, x, 1, shadow, false);
         }
         int index = 0;
-        for (int offset = 0; offset < text.length();) {
+        for (int offset = 0; offset < text.length(); ) {
             int codePoint = text.codePointAt(offset);
             String glyph = new String(Character.toChars(codePoint));
             float hue = ((now % 2400) / 2400f + index * 0.09f) % 1;

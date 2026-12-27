@@ -1,43 +1,27 @@
 package com.github.JumDa5he.moreanimation.compat.network;
 
-import net.minecraft.client.Minecraft;
 import net.minecraft.network.FriendlyByteBuf;
-import net.minecraft.world.entity.Entity;
-import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
 import net.minecraftforge.network.NetworkEvent;
 
 import java.util.function.Supplier;
 
-public class PraySyncPacket {
-    private static final String TAG_PRAY = "moreanimation_pray";
-
-    private final int entityId;
-    private final boolean praying;
-
-    public PraySyncPacket(int entityId, boolean praying) {
-        this.entityId = entityId;
-        this.praying = praying;
+/**
+ * 供旧版联动使用，参见 {@link LegacyInteractionFlag}。
+ */
+public class PraySyncPacket extends LegacyInteractionFlag {
+    public PraySyncPacket(int entityId, boolean active) {
+        super("moreanimation_pray", entityId, active);
     }
 
-    public PraySyncPacket(FriendlyByteBuf buf) {
-        this.entityId = buf.readInt();
-        this.praying = buf.readBoolean();
+    public PraySyncPacket(FriendlyByteBuf buffer) {
+        this(buffer.readInt(), buffer.readBoolean());
     }
 
-    public void encode(FriendlyByteBuf buf) {
-        buf.writeInt(entityId);
-        buf.writeBoolean(praying);
+    public void encode(FriendlyByteBuf buffer) {
+        encodeFlag(buffer);
     }
 
-    public void handle(Supplier<NetworkEvent.Context> ctx) {
-        ctx.get().enqueueWork(() -> {
-            if (Minecraft.getInstance().level == null) return;
-            Entity entity = Minecraft.getInstance().level.getEntity(entityId);
-            if (entity instanceof EntityMaid) {
-                var data = entity.getPersistentData();
-                data.putBoolean(TAG_PRAY, praying);
-            }
-        });
-        ctx.get().setPacketHandled(true);
+    public void handle(Supplier<NetworkEvent.Context> context) {
+        deliverFlag(context);
     }
 }

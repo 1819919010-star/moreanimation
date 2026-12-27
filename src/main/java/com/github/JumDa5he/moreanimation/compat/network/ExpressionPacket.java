@@ -1,41 +1,24 @@
 package com.github.JumDa5he.moreanimation.compat.network;
 
 import com.github.JumDa5he.moreanimation.compat.animation.MaidAnimationData;
+import com.github.JumDa5he.moreanimation.compat.event.TerminalActions;
 import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraftforge.network.NetworkEvent;
 
-import java.util.function.Supplier;
-
-public class ExpressionPacket {
-    private final int entityId;
-    private final String action;
-
-    public ExpressionPacket(int entityId, String action) {
-        this.entityId = entityId;
-        this.action = action;
-    }
-
+public record ExpressionPacket(MaidRef target, String action) implements MaidCommand {
     public ExpressionPacket(FriendlyByteBuf buf) {
-        this.entityId = buf.readInt();
-        this.action = buf.readUtf();
+        this(new MaidRef(buf), buf.readUtf(64));
     }
 
     public void encode(FriendlyByteBuf buf) {
-        buf.writeInt(entityId);
-        buf.writeUtf(action);
+        target.encode(buf);
+        buf.writeUtf(action, 64);
     }
 
-    public void handle(Supplier<NetworkEvent.Context> ctx) {
-        ctx.get().enqueueWork(() -> {
-            ServerPlayer player = ctx.get().getSender();
-            if (player == null) return;
-            if (player.serverLevel().getEntity(entityId) instanceof EntityMaid maid) {
-                if (!maid.isOwnedBy(player) || player.distanceToSqr(maid) > 16 * 16) return;
-                MaidAnimationData.setManualExpression(maid, "stop".equals(action) ? "" : action);
-            }
-        });
-        ctx.get().setPacketHandled(true);
+    @Override
+    public void apply(ServerPlayer player, EntityMaid maid) {
+        if (TerminalActions.allowed(player, maid))
+            MaidAnimationData.setManualExpression(maid, "stop".equals(action) ? "" : action);
     }
 }

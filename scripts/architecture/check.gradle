@@ -1,0 +1,64 @@
+// 所有检查从正式编译输出读取实现，运行目录和临时文件均在 build 内，不把测试装入成品。
+def mainCode = sourceSets.main
+def testDir = layout.buildDirectory.dir('moreanimation-check')
+def checkClasses = tasks.register('compileMoreAnimationChecks', JavaCompile) {
+    dependsOn tasks.named('classes')
+    source fileTree('scripts') {
+        include '**/*.java'
+    }
+    destinationDirectory.set(testDir.map { it.dir('classes') })
+    classpath = mainCode.output + mainCode.compileClasspath
+    options.encoding = 'UTF-8'
+    options.compilerArgs.add('-proc:none')
+}
+def suite = tasks.register('moreAnimationCheck') {
+    group = 'verification'
+    description = '运行架构、互动、跨视角、骨长、资源与状态回归检查'
+}
+def checks = [
+        'checkBlanket': 'com.github.JumDa5he.moreanimation.sleepblanket.BlanketCheck',
+        'checkHandRig': 'com.github.JumDa5he.moreanimation.hand.client.HandRigCheck',
+        'checkChannelPolicy': 'ChannelPolicyCheck',
+        'checkAnimationMasks': 'com.github.JumDa5he.moreanimation.client.AnimationMaskCheck',
+        'checkYsmTracks': 'com.github.JumDa5he.moreanimation.compat.ysm.YsmTrackCheck',
+        'checkGeckoTimeline': 'com.github.JumDa5he.moreanimation.client.GeckoTimelineCheck',
+        'checkGeometryProfiles': 'com.github.JumDa5he.moreanimation.groom.GeometryProfilesCheck',
+        'checkInteractionState': 'ArchitectureCheck',
+        'checkRestraint': 'com.github.JumDa5he.moreanimation.compat.event.RestraintCycleCheck',
+        'checkSackTransit': 'com.github.JumDa5he.moreanimation.sack.SackTransitCheck',
+        'checkActionCatalog': 'com.github.JumDa5he.moreanimation.compat.animation.ActionCatalogCheck',
+        'checkPackets': 'com.github.JumDa5he.moreanimation.compat.network.PacketRoundTripCheck',
+        'checkSlap': 'SlapInteractionCheck',
+        'checkStandingHands': 'StandingHandRegressionCheck',
+        'checkImpactJoint': 'com.github.JumDa5he.moreanimation.collision.client.ImpactJointCheck',
+        'checkContactPlan': 'com.github.JumDa5he.moreanimation.collision.client.ContactPlanCheck',
+        'checkIkSnapshots': 'com.github.JumDa5he.moreanimation.collision.client.IkSnapshotCheck',
+        'checkGripArithmetic': 'com.github.JumDa5he.moreanimation.collision.GripArithmeticCheck',
+        'checkChainProjection': 'com.github.JumDa5he.moreanimation.collision.client.ChainProjectionCheck',
+        'checkGrooming': 'com.github.JumDa5he.moreanimation.groom.GroomingCheck',
+        'checkGripPhysics': 'com.github.JumDa5he.moreanimation.collision.client.VerticalGripCheck',
+        'checkClips': 'YsmAnimationClipCheck',
+        'checkMoreAnimationJar': 'ReleaseJarCheck'
+]
+// 本地提供可选的真实版本包时，额外执行缓冲区写入与恢复检查。
+def ysmTest = providers.gradleProperty('ysmCheck')
+if (ysmTest.isPresent()) checks.put('checkYsmBuffers', 'OfficialBoneCheck')
+checks.each { key, entry ->
+    def runCheck = tasks.register(key, JavaExec) {
+        group = 'verification'
+        dependsOn checkClasses
+        classpath = files(checkClasses.flatMap { it.destinationDirectory }) + mainCode.output + mainCode.compileClasspath
+        if (key == 'checkYsmBuffers') classpath += files(file(ysmTest.get()))
+        workingDir testDir.get().asFile
+        mainClass.set(entry)
+        systemProperty 'file.encoding', 'UTF-8'
+        systemProperty 'moreanimation.project', projectDir.absolutePath
+        if (key == 'checkMoreAnimationJar') {
+            dependsOn 'reobfJar'
+            args tasks.named('jar', Jar).get().archiveFile.get().asFile.absolutePath, project.version.toString()
+        }
+        if (key == 'checkClips') args file('src/main/resources/tlm_custom_pack/touhou_little_maid-1.0.0/assets/mypack/animation/unknown.animation.json').absolutePath
+    }
+    suite.configure { dependsOn runCheck }
+}
+tasks.named('check') { dependsOn suite }

@@ -3,13 +3,14 @@ package com.github.JumDa5he.moreanimation.client;
 import com.github.JumDa5he.moreanimation.compat.animation.MaidAnimationData;
 import com.github.JumDa5he.moreanimation.compat.event.LeanLookEvent;
 import com.github.JumDa5he.moreanimation.compat.ysm.YsmAnimationClip;
+import com.github.JumDa5he.moreanimation.core.ModResources;
 import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
 import net.minecraft.client.Minecraft;
-import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
 import org.joml.Quaternionf;
 import org.joml.Vector2f;
 import org.joml.Vector3f;
+
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
@@ -18,7 +19,11 @@ import java.util.Set;
 public final class LeanLookGaze {
     private static Object resources;
     private static Map<String, YsmAnimationClip> clips = Map.of();
-    public static void reload() { resources = null; clips = Map.of(); }
+
+    public static void reload() {
+        resources = null;
+        clips = Map.of();
+    }
 
     // 只把本体视线换算到侧头后的局部坐标；眼珠位移仍由皮肤原有轨道决定。
     public static Vector2f correct(EntityMaid maid, float yaw, float pitch, float partial) {
@@ -26,8 +31,7 @@ public final class LeanLookGaze {
         var manager = Minecraft.getInstance().getResourceManager();
         if (resources != manager) {
             resources = manager;
-            try (var reader = new InputStreamReader(manager.open(new ResourceLocation(
-                    "moreanimation", "animation/unknown.animation.json")), StandardCharsets.UTF_8)) {
+            try (var reader = new InputStreamReader(manager.open(ModResources.id("animation/unknown.animation.json")), StandardCharsets.UTF_8)) {
                 clips = YsmAnimationClip.read(reader, Set.of(LeanLookEvent.LEFT, LeanLookEvent.RIGHT));
             } catch (Exception error) {
                 clips = Map.of();
@@ -50,7 +54,7 @@ public final class LeanLookGaze {
         float y = yaw * Mth.DEG_TO_RAD, p = pitch * Mth.DEG_TO_RAD;
         Vector3f direction = new Vector3f(-Mth.sin(y) * Mth.cos(p), Mth.sin(p), -Mth.cos(y) * Mth.cos(p));
         orientation.conjugate().transform(direction);
-        return new Vector2f(Mth.clamp((float)Math.toDegrees(Math.atan2(-direction.x, -direction.z)), -85, 85),
-                Mth.clamp((float)Math.toDegrees(Math.atan2(direction.y, Math.hypot(direction.x, direction.z))), -60, 60));
+        return new Vector2f(Mth.clamp((float) Math.toDegrees(Math.atan2(-direction.x, -direction.z)), -85, 85),
+                Mth.clamp((float) Math.toDegrees(Math.atan2(direction.y, Math.hypot(direction.x, direction.z))), -60, 60));
     }
 }

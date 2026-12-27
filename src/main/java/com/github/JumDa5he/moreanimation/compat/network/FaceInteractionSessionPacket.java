@@ -1,36 +1,26 @@
 package com.github.JumDa5he.moreanimation.compat.network;
 
 import com.github.JumDa5he.moreanimation.client.FaceInteractionState;
+import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
 import net.minecraft.network.FriendlyByteBuf;
-import net.minecraftforge.network.NetworkEvent;
 
-import java.util.function.Supplier;
+import java.util.UUID;
 
-public final class FaceInteractionSessionPacket {
-    private final int maidId;
-    private final boolean active;
-
-    public FaceInteractionSessionPacket(int maidId, boolean active) {
-        this.maidId = maidId;
-        this.active = active;
+public record FaceInteractionSessionPacket(MaidRef target, UUID token, boolean active)
+        implements InteractionSnapshot {
+    public FaceInteractionSessionPacket(FriendlyByteBuf buf) {
+        this(new MaidRef(buf), buf.readUUID(), buf.readBoolean());
     }
 
-    public FaceInteractionSessionPacket(FriendlyByteBuf buffer) {
-        maidId = buffer.readVarInt();
-        active = buffer.readBoolean();
+    public void encode(FriendlyByteBuf buf) {
+        target.encode(buf);
+        buf.writeUUID(token);
+        buf.writeBoolean(active);
     }
 
-    public void encode(FriendlyByteBuf buffer) {
-        buffer.writeVarInt(maidId);
-        buffer.writeBoolean(active);
-    }
-
-    public void handle(Supplier<NetworkEvent.Context> supplier) {
-        NetworkEvent.Context context = supplier.get();
-        context.enqueueWork(() -> {
-            if (active) FaceInteractionState.beginConfirmed(maidId);
-            else FaceInteractionState.endConfirmed();
-        });
-        context.setPacketHandled(true);
+    @Override
+    public void update(EntityMaid maid) {
+        if (active) FaceInteractionState.beginConfirmed(target, token);
+        else FaceInteractionState.endConfirmed(token);
     }
 }

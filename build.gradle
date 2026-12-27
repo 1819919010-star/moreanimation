@@ -1,9 +1,9 @@
 plugins {
     id 'eclipse'
     id 'idea'
-    id 'net.minecraftforge.gradle' version '[6.0.16,6.2)'
-    id 'org.parchmentmc.librarian.forgegradle' version '1.+'
-    id 'org.spongepowered.mixin' version '0.7.+'
+    id 'net.minecraftforge.gradle' version '6.0.54'
+    id 'org.parchmentmc.librarian.forgegradle' version '1.2.0.7-dev-SNAPSHOT'
+    id 'org.spongepowered.mixin' version '0.7.38'
 }
 
 group = mod_group_id
@@ -62,24 +62,13 @@ repositories {
         }
     }
     maven {
-        name = 'GeckoLib'
-        url 'https://dl.cloudsmith.io/public/geckolib3/geckolib/maven/'
-        content {
-            includeGroupByRegex("software\\.bernie.*")
-            includeGroup("com.eliotlash.mclib")
-        }
-    }
-    maven {
         url "https://repo.spongepowered.org/maven"
     }
 }
 
 dependencies {
     minecraft "net.minecraftforge:forge:${minecraft_version}-${forge_version}"
-    // 目前只有 CurseForge Maven 能够支持同时下载模组和源码，方便开发
-
     implementation fg.deobf('curse.maven:touhou-little-maid-355044:8061847')
-    implementation fg.deobf("software.bernie.geckolib:geckolib-forge-${minecraft_version}:${geckolib_version}")
     annotationProcessor 'org.spongepowered:mixin:0.8.5:processor'
 }
 
@@ -89,6 +78,7 @@ mixin {
 }
 
 processResources {
+    filteringCharset = 'UTF-8'
     var replaceProperties = [
             minecraft_version      : minecraft_version,
             minecraft_version_range: minecraft_version_range,
@@ -111,6 +101,9 @@ processResources {
         into 'assets/moreanimation/animation'
     }
 }
+
+apply from: 'scripts/architecture/pack.gradle'
+apply from: 'scripts/architecture/check.gradle'
 
 jar {
     manifest {

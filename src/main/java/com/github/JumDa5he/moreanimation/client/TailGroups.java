@@ -9,13 +9,23 @@ public final class TailGroups {
     public record Binding(String tailId, int segment) {}
     public record Layout(List<Group> groups, Map<String, Binding> bindings) {}
 
+    /** 匹配固定骨名前缀和可选的十进制编号，不给每根骨骼创建正则对象。 */
+    public static boolean numbered(String name, String prefix) {
+        if (!name.startsWith(prefix)) return false;
+        for (int i = prefix.length(); i < name.length(); i++) {
+            char digit = name.charAt(i);
+            if (digit < '0' || digit > '9') return false;
+        }
+        return true;
+    }
+
     public static boolean tail(String name, Map<String, Node> nodes) {
         String n = name.toLowerCase(Locale.ROOT);
 
 
-        if (n.matches("(?:tail|body_tail)[0-9]*")) return true;
+        if (numbered(n, "tail") || numbered(n, "body_tail")) return true;
 
-        if (n.matches("wb[0-9]*")) {
+        if (numbered(n, "wb")) {
             Node b = nodes.get(name);
             Set<String> seen = new HashSet<>();
             while (b != null && seen.add(b.name())) {
@@ -54,7 +64,7 @@ public final class TailGroups {
 
         for (Node n : source) {
             String lower = n.name().toLowerCase(Locale.ROOT);
-            if (!lower.matches("ysmglowtail[0-9]+")) continue;
+            if (lower.length() <= 11 || !numbered(lower, "ysmglowtail")) continue;
             int number = Integer.parseInt(lower.substring(11)) - 63;
             Binding original = bindings.get(number == 1 ? "Tail" : "Tail" + number);
             if (original != null) bindings.put(n.name(), original);

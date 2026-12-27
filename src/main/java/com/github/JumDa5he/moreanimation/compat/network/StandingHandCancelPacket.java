@@ -1,10 +1,23 @@
 package com.github.JumDa5he.moreanimation.compat.network;
+
+import com.github.JumDa5he.moreanimation.compat.event.StandingHandEvent;
 import net.minecraft.network.FriendlyByteBuf;
-import net.minecraftforge.network.NetworkEvent;
+import net.minecraft.server.level.ServerPlayer;
+
 import java.util.UUID;
-import java.util.function.Supplier;
-public record StandingHandCancelPacket(UUID session){
- public StandingHandCancelPacket(FriendlyByteBuf b){this(b.readUUID());}
- public void encode(FriendlyByteBuf b){b.writeUUID(session);}
- public void handle(Supplier<NetworkEvent.Context> c){c.get().enqueueWork(()->{if(c.get().getSender()!=null)com.github.JumDa5he.moreanimation.compat.event.StandingHandEvent.cancelRequest(c.get().getSender(),session);});c.get().setPacketHandled(true);}
+
+public record StandingHandCancelPacket(UUID session) implements ServerCommand {
+    public StandingHandCancelPacket(FriendlyByteBuf buffer) {
+        this(buffer.readUUID());
+    }
+
+    @Override
+    public void encode(FriendlyByteBuf buffer) {
+        buffer.writeUUID(session);
+    }
+
+    @Override
+    public void apply(ServerPlayer player) {
+        StandingHandEvent.cancelRequest(player, session);
+    }
 }

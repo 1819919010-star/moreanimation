@@ -1,8 +1,10 @@
 package com.github.JumDa5he.moreanimation.compat.event;
 
+import com.github.JumDa5he.moreanimation.compat.animation.ActionCatalog;
+import com.github.JumDa5he.moreanimation.compat.animation.InteractionAnimationGuard;
 import com.github.JumDa5he.moreanimation.compat.animation.MaidAnimationData;
-import com.github.JumDa5he.moreanimation.compat.cute.CuteInteractionCompat;
 import com.github.JumDa5he.moreanimation.groom.GroomingSession;
+import com.github.JumDa5he.moreanimation.moodvfx.MoodVisualController;
 import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
 import com.github.tartaricacid.touhoulittlemaid.entity.task.TaskIdle;
 import net.minecraft.server.level.ServerLevel;
@@ -16,6 +18,7 @@ import net.minecraftforge.event.entity.living.LivingDeathEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.event.level.LevelEvent;
 import net.minecraftforge.event.server.ServerStoppingEvent;
+import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 
@@ -26,9 +29,9 @@ import java.util.UUID;
 
 @Mod.EventBusSubscriber(modid = "moreanimation")
 public final class LeanLookEvent {
-    public static final String GROUP = "lean_look";
-    public static final String LEFT = "animation.wine_fox.lean_look_left";
-    public static final String RIGHT = "animation.wine_fox.lean_look_right";
+    public static final String GROUP = ActionCatalog.LEAN;
+    public static final String LEFT = ActionCatalog.LEAN_LEFT;
+    public static final String RIGHT = ActionCatalog.LEAN_RIGHT;
     public static final int DURATION = 100;
     public static final int GAZE_TICKS = 40, REARM_TICKS = 5, TEMPT_TICKS = 60;
     public static final double GAZE_DISTANCE = 2, RELEASE_DISTANCE = 3;
@@ -36,16 +39,19 @@ public final class LeanLookEvent {
     private static final double STANDING_SPEED_SQR = .0009;
     private static final Map<ServerLevel, State> LEVELS = new HashMap<>();
 
-    public enum TriggerReason { RANDOM_IDLE, MUTUAL_GAZE, TEMPT_ITEM_RELEASE, MANUAL }
+    public enum TriggerReason {RANDOM_IDLE, MUTUAL_GAZE, TEMPT_ITEM_RELEASE, MANUAL}
 
-    private LeanLookEvent() {}
+    private LeanLookEvent() {
+    }
 
     public static boolean isPlaying(EntityMaid maid) {
         String action = MaidAnimationData.activeAction(maid);
         return LEFT.equals(action) || RIGHT.equals(action);
     }
 
-    /** 与当前 TLM MaidBegTask.holdTemptationItem 完全一致：女仆自身的条件、玩家主手。 */
+    /**
+     * 与当前 TLM MaidBegTask.holdTemptationItem 完全一致：女仆自身的条件、玩家主手。
+     */
     public static boolean isTempting(EntityMaid maid, Player owner) {
         return maid.getTemptationItem().test(owner.getMainHandItem());
     }
@@ -64,7 +70,7 @@ public final class LeanLookEvent {
                 && !MaidAnimationData.isTailInteractionActive(maid) && !MaidAnimationData.isFaceInteractionActive(maid)
                 && !StandingHandEvent.controls(maid) && !GroomingSession.controls(maid)
                 && !MaidInteractionEvent.isMovementControlled(maid)
-                && CuteInteractionCompat.permitsBody(maid, LEFT, MaidAnimationData.PRIORITY_RANDOM)
+                && InteractionAnimationGuard.permitsBody(maid, LEFT, MaidAnimationData.PRIORITY_RANDOM)
                 && !(maid.isBegging() && maid.getOwner() instanceof Player owner && isTempting(maid, owner));
     }
 
@@ -77,7 +83,7 @@ public final class LeanLookEvent {
                 && !StandingHandEvent.controls(maid) && !GroomingSession.controls(maid)
                 && !MaidInteractionEvent.isMovementControlled(maid)
                 && !HugAnimationEvent.isHandHoldConflict(maid)
-                && CuteInteractionCompat.permitsBody(maid, LEFT, MaidAnimationData.PRIORITY_MANUAL);
+                && InteractionAnimationGuard.permitsBody(maid, LEFT, MaidAnimationData.PRIORITY_MANUAL);
     }
 
     public static boolean canStart(EntityMaid maid, TriggerReason reason) {
@@ -97,7 +103,9 @@ public final class LeanLookEvent {
                 DURATION, reason == TriggerReason.MANUAL ? MaidAnimationData.PRIORITY_MANUAL : MaidAnimationData.PRIORITY_RANDOM, false);
     }
 
-    /** 在已有女仆逻辑轮询中调用，不新增世界扫描或渲染计时。 */
+    /**
+     * 在已有女仆逻辑轮询中调用，不新增世界扫描或渲染计时。
+     */
     public static void serverTick(EntityMaid maid) {
         if (!(maid.level() instanceof ServerLevel level)) return;
         if (isPlaying(maid)) {
@@ -144,7 +152,9 @@ public final class LeanLookEvent {
                 && owner.hasLineOfSight(maid) && maid.hasLineOfSight(owner);
     }
 
-    /** 复用本轮已有实体清单，只有持物下降沿才额外查询三格范围。 */
+    /**
+     * 复用本轮已有实体清单，只有持物下降沿才额外查询三格范围。
+     */
     public static void tickPlayers(ServerLevel level, List<? extends EntityMaid> loadedMaids) {
         State state = LEVELS.computeIfAbsent(level, ignored -> new State());
         Map<UUID, Boolean> tempting = new HashMap<>();
@@ -166,6 +176,8 @@ public final class LeanLookEvent {
             for (EntityMaid maid : level.getEntitiesOfClass(EntityMaid.class,
                     owner.getBoundingBox().inflate(RELEASE_DISTANCE),
                     m -> owner.getUUID().equals(m.getOwnerUUID()) && m.distanceToSqr(owner) <= RELEASE_DISTANCE * RELEASE_DISTANCE)) {
+                // 吸引物直接切到黑名单由本次情绪反应消费，不再叠加侧头身体动作。
+                if (MoodVisualController.isBlacklistedFood(owner.getMainHandItem())) continue;
                 tryStartLeanLook(maid, TriggerReason.TEMPT_ITEM_RELEASE);
             }
         }
@@ -181,10 +193,18 @@ public final class LeanLookEvent {
         int ticks, away;
         boolean latched;
         long last = Long.MIN_VALUE;
-        Gaze(UUID owner) { this.owner = owner; }
+
+        Gaze(UUID owner) {
+            this.owner = owner;
+        }
+
         boolean tick(long now, boolean looking) {
             if (now == last) return false;
-            if (last != Long.MIN_VALUE && now != last + 1) { ticks = 0; away = 0; latched = false; }
+            if (last != Long.MIN_VALUE && now != last + 1) {
+                ticks = 0;
+                away = 0;
+                latched = false;
+            }
             last = now;
             if (!looking) {
                 ticks = 0;
@@ -203,9 +223,13 @@ public final class LeanLookEvent {
         int ticks;
         boolean wasTempting;
         long last = Long.MIN_VALUE;
+
         boolean tick(long now, boolean holding) {
             if (now == last) return false;
-            if (last != Long.MIN_VALUE && now != last + 1) { ticks = 0; wasTempting = false; }
+            if (last != Long.MIN_VALUE && now != last + 1) {
+                ticks = 0;
+                wasTempting = false;
+            }
             last = now;
             boolean release = wasTempting && !holding && ticks >= TEMPT_TICKS;
             ticks = holding ? Math.min(TEMPT_TICKS, ticks + 1) : 0;
@@ -222,10 +246,14 @@ public final class LeanLookEvent {
     }
 
     @SubscribeEvent
-    public static void logout(PlayerEvent.PlayerLoggedOutEvent event) { clearPlayer(event.getEntity().getUUID()); }
+    public static void logout(PlayerEvent.PlayerLoggedOutEvent event) {
+        clearPlayer(event.getEntity().getUUID());
+    }
 
     @SubscribeEvent
-    public static void dimension(PlayerEvent.PlayerChangedDimensionEvent event) { clearPlayer(event.getEntity().getUUID()); }
+    public static void dimension(PlayerEvent.PlayerChangedDimensionEvent event) {
+        clearPlayer(event.getEntity().getUUID());
+    }
 
     @SubscribeEvent
     public static void leave(EntityLeaveLevelEvent event) {
@@ -239,14 +267,16 @@ public final class LeanLookEvent {
     }
 
     @SubscribeEvent
-    public static void death(LivingDeathEvent event) {
-        if (event.getEntity().level().isClientSide()) return;
-        if (event.getEntity() instanceof Player player) clearPlayer(player.getUUID());
-        if (event.getEntity() instanceof EntityMaid maid) {
-            State state = LEVELS.get(maid.level());
-            if (state != null) state.gazes.remove(maid.getUUID());
-            if (isPlaying(maid)) MaidAnimationData.stop(maid);
-        }
+    public static void onConfirmedDeath(ConfirmedMaidDeathEvent event) {
+        EntityMaid maid = event.maid();
+        State state = LEVELS.get(maid.level());
+        if (state != null) state.gazes.remove(maid.getUUID());
+        if (isPlaying(maid)) MaidAnimationData.stop(maid);
+    }
+
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public static void onPlayerDeath(LivingDeathEvent event) {
+        if (event.getEntity() instanceof ServerPlayer player) clearPlayer(player.getUUID());
     }
 
     @SubscribeEvent
@@ -255,5 +285,7 @@ public final class LeanLookEvent {
     }
 
     @SubscribeEvent
-    public static void stopping(ServerStoppingEvent event) { LEVELS.clear(); }
+    public static void stopping(ServerStoppingEvent event) {
+        LEVELS.clear();
+    }
 }

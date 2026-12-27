@@ -3,47 +3,30 @@ package com.github.JumDa5he.moreanimation.compat.network;
 import com.github.JumDa5he.moreanimation.compat.event.EarPullEvent;
 import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
 import net.minecraft.network.FriendlyByteBuf;
-import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraftforge.network.NetworkEvent;
 
-import java.util.function.Supplier;
+import java.util.UUID;
 
-public class EarPullTriggerPacket {
-    public static final int MODE_START = 0;
-    public static final int MODE_END = 1;
-
-    private final int entityId;
-    private final int mode;
-
-    public EarPullTriggerPacket(int entityId, int mode) {
-        this.entityId = entityId;
-        this.mode = mode;
-    }
+public record EarPullTriggerPacket(MaidRef target, UUID gesture, int mode, int side) implements MaidCommand {
+    public static final int MODE_START = 0, MODE_END = 1, MODE_KEEP = 2;
 
     public EarPullTriggerPacket(FriendlyByteBuf buf) {
-        this.entityId = buf.readInt();
-        this.mode = buf.readInt();
+        this(new MaidRef(buf), buf.readUUID(), buf.readByte(), buf.readByte());
     }
 
     public void encode(FriendlyByteBuf buf) {
-        buf.writeInt(entityId);
-        buf.writeInt(mode);
+        target.encode(buf);
+        buf.writeUUID(gesture);
+        buf.writeByte(mode);
+        buf.writeByte(side);
     }
 
-    public void handle(Supplier<NetworkEvent.Context> ctx) {
-        ctx.get().enqueueWork(() -> {
-            ServerPlayer player = ctx.get().getSender();
-            if (player == null) return;
-            ServerLevel level = player.serverLevel();
-            if (level.getEntity(entityId) instanceof EntityMaid maid) {
-                if (mode == MODE_START) {
-                    EarPullEvent.triggerEarPull(player, maid);
-                } else if (mode == MODE_END) {
-                    EarPullEvent.endEarPull(player, maid);
-                }
-            }
-        });
-        ctx.get().setPacketHandled(true);
+    @Override
+    public void apply(ServerPlayer player, EntityMaid maid) {
+        switch (mode) {
+            case MODE_START -> EarPullEvent.begin(player, maid, gesture, side);
+            case MODE_KEEP -> EarPullEvent.keep(player, maid, gesture);
+            case MODE_END -> EarPullEvent.end(player, maid, gesture);
+        }
     }
 }

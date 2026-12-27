@@ -1,16 +1,17 @@
 package com.github.JumDa5he.moreanimation.client;
 
 import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
-public final class TailInteractionScreen extends Screen {
-    private boolean closingFromServer;
+
+import java.util.UUID;
+
+public final class TailInteractionScreen extends MaidInteractionScreen {
     private boolean sniffKeyDown;
     private boolean showHitZones;
     private boolean hitZoneKeyDown;
 
-    public TailInteractionScreen() {
-        super(Component.translatable("gui.moreanimation.tail_interaction"));
+    public TailInteractionScreen(UUID token) {
+        super(Component.translatable("gui.moreanimation.tail_interaction"), token, TailInteractionState::screenRemoved);
     }
 
     @Override
@@ -76,25 +77,4 @@ public final class TailInteractionScreen extends Screen {
         return super.keyReleased(keyCode, scanCode, modifiers);
     }
 
-    @Override
-    public void onClose() {
-        if (!closingFromServer) TailInteractionState.requestStop();
-        super.onClose();
-    }
-
-    public void closeFromServer() {
-        closingFromServer = true;
-        if (minecraft != null) minecraft.setScreen(null);
-    }
-
-    @Override
-    public void removed() {
-        if (!closingFromServer) TailInteractionState.requestStop();
-        super.removed();
-    }
-
-    @Override
-    public boolean isPauseScreen() {
-        return false;
-    }
 }

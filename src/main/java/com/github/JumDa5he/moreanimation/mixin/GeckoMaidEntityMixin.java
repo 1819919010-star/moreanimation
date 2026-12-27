@@ -20,6 +20,9 @@ public abstract class GeckoMaidEntityMixin {
         if (entity != null
                 && (com.github.JumDa5he.moreanimation.compat.event.LeanLookEvent.isPlaying(entity) || com.github.JumDa5he.moreanimation.groom.GroomingSession.posed(entity) || MaidAnimationData.isActive(entity, "maid_bow")
                 || com.github.JumDa5he.moreanimation.compat.animation.StandingHandAnimations.ACTIONS.contains(MaidAnimationData.activeAction(entity))
+                || com.github.JumDa5he.moreanimation.compat.event.MaidAmbientReactionEvent.isReaction(MaidAnimationData.activeAction(entity))
+                || "thunder_curl_sleep".equals(MaidAnimationData.activeAction(entity))
+                || com.github.JumDa5he.moreanimation.compat.animation.KneelRetchActions.isAction(MaidAnimationData.activeAction(entity))
                 || com.github.JumDa5he.moreanimation.compat.event.FaceInteractionEvent.controlsFaceBody(entity))) {
             ci.cancel();
         }

@@ -5,6 +5,7 @@ import com.github.tartaricacid.touhoulittlemaid.geckolib3.geo.animated.AnimatedG
 import com.github.tartaricacid.touhoulittlemaid.geckolib3.util.RenderUtils;
 import com.mojang.blaze3d.vertex.PoseStack;
 import org.joml.Vector3f;
+import org.joml.Matrix4f;
 import java.util.*;
 
 
@@ -26,15 +27,18 @@ public final class GeckoTailAnchors {
     public static void capture(int id, AnimatedGeoModel model, Object texture, PoseStack original) {
         if (!TailInteractionState.wantsAnchors(id) || model == null) return;
         Map<String, List<Vector3f>> parts = new HashMap<>();
+        Map<String, Matrix4f> parents = new HashMap<>();
         Set<String> needed=new HashSet<>();
         for(var group:layout(model).groups())needed.addAll(group.chain());
         PoseStack stack = new PoseStack();
         stack.last().pose().set(original.last().pose());
-        for (var b : model.topLevelBones()) visit(b, stack, parts, needed);
-        TailHitProjection.capture(id, new TailHitProjection.ModelKey(model,texture), layout(model), parts);
+        for (var b : model.topLevelBones()) visit(b, stack, parts, parents, needed);
+        TailHitProjection.capture(id, new TailHitProjection.ModelKey(model,texture), layout(model), parts, parents);
     }
-    private static void visit(AnimatedGeoBone b, PoseStack stack, Map<String, List<Vector3f>> parts, Set<String> needed) {
+    private static void visit(AnimatedGeoBone b, PoseStack stack, Map<String, List<Vector3f>> parts,
+                              Map<String, Matrix4f> parents, Set<String> needed) {
         if (Math.abs(b.getScaleX()*b.getScaleY()*b.getScaleZ()) < 1e-8f) return;
+        if (needed.contains(b.getName())) parents.put(b.getName(), new Matrix4f(stack.last().pose()));
         stack.pushPose(); RenderUtils.prepMatrixForBone(stack, b);
         if (needed.contains(b.getName()) && !b.isHidden() && !b.cubesAreHidden()) {
             var mesh = b.geoBone().cubes();
@@ -46,7 +50,7 @@ public final class GeckoTailAnchors {
             }
             if (!points.isEmpty()) parts.put(b.getName(), points);
         }
-        if (!b.childBonesAreHiddenToo()) for (var child : b.children()) visit(child, stack, parts, needed);
+        if (!b.childBonesAreHiddenToo()) for (var child : b.children()) visit(child, stack, parts, parents, needed);
         stack.popPose();
     }
 }

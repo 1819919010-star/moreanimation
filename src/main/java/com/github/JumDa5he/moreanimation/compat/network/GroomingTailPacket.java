@@ -1,14 +1,76 @@
 package com.github.JumDa5he.moreanimation.compat.network;
-import net.minecraft.network.FriendlyByteBuf;
-import net.minecraftforge.network.NetworkEvent;
-import java.util.UUID;
-import java.util.function.Supplier;
 
-/** 每根尾巴最多七节的有界旋转，不传矩阵或可执行骨骼路径。 */
-public record GroomingTailPacket(UUID session, UUID maid, int revision, int tail, boolean fixed, float[] angles) {
-    public GroomingTailPacket { angles=angles.clone(); }
-    public GroomingTailPacket(FriendlyByteBuf b){this(b.readUUID(),b.readUUID(),b.readInt(),b.readInt(),b.readBoolean(),read(b));}
-    private static float[] read(FriendlyByteBuf b){float[] a=new float[21];for(int i=0;i<a.length;i++)a[i]=b.readFloat();return a;}
-    public void encode(FriendlyByteBuf b){b.writeUUID(session);b.writeUUID(maid);b.writeInt(revision);b.writeInt(tail);b.writeBoolean(fixed);for(float a:angles)b.writeFloat(a);}
-    public void handle(Supplier<NetworkEvent.Context> c){c.get().enqueueWork(()->com.github.JumDa5he.moreanimation.groom.GroomingTails.receive(this));c.get().setPacketHandled(true);}
+import com.github.JumDa5he.moreanimation.groom.GroomingTails;
+import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
+import net.minecraft.network.FriendlyByteBuf;
+
+import java.util.UUID;
+
+public record GroomingTailPacket(UUID session, MaidRef target, int revision, int tail, boolean fixed, boolean dragging,
+                                 float[] angles)
+        implements InteractionSnapshot {
+    public static final int COMPONENTS = 21;
+
+    public GroomingTailPacket {
+        if (angles.length != COMPONENTS) throw new IllegalArgumentException("尾链必须包含七节旋转");
+        angles = angles.clone();
+    }
+
+    @Override
+    public float[] angles() {
+        return angles.clone();
+    }
+
+    public boolean samePose(GroomingTailPacket other) {
+        if (other == null || fixed != other.fixed || dragging != other.dragging || tail != other.tail
+                || revision != other.revision || !session.equals(other.session) || !target.equals(other.target))
+            return false;
+        for (int i = 0; i < COMPONENTS; i++) {
+            if (quantize(angles[i]) != quantize(other.angles[i])) return false;
+        }
+        return true;
+    }
+
+    private static int quantize(float angle) {
+        return Math.round(angle * 10000);
+    }
+
+    public GroomingTailPacket(FriendlyByteBuf buf) {
+        this(buf.readUUID(), new MaidRef(buf), buf.readVarInt(), buf.readVarInt(), buf.readBoolean(), buf.readBoolean(), read(buf));
+    }
+
+    private static float[] read(FriendlyByteBuf buf) {
+        float[] angles = new float[COMPONENTS];
+        for (int i = 0; i < angles.length; i++) angles[i] = buf.readShort() / 10000f;
+        return angles;
+    }
+
+    public void encode(FriendlyByteBuf buf) {
+        buf.writeUUID(session);
+        target.encode(buf);
+        buf.writeVarInt(revision);
+        buf.writeVarInt(tail);
+        buf.writeBoolean(fixed);
+        buf.writeBoolean(dragging);
+        for (float angle : angles) buf.writeShort(quantize(angle));
+    }
+
+    public UUID maid() {
+        return target.uuid();
+    }
+
+    @Override
+    public UUID token() {
+        return session;
+    }
+
+    @Override
+    public boolean active() {
+        return true;
+    }
+
+    @Override
+    public void update(EntityMaid maid) {
+        GroomingTails.receive(this);
+    }
 }

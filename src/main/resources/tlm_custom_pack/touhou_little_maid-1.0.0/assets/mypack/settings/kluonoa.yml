@@ -1,15 +1,11 @@
-# Metadata, containing additional information about this prompt
 # 元数据，标记了一些此提示词的额外信息
 meta:
-  # Author information
   # 作者信息
   author: Kluonoa
-  # Applicable model IDs in sequence
   # 适用于哪个模型，逐次输入模型 ID
   model_id:
     - geckolib:kluonoa
 
-# All lines starting with # are comments, ${xxx} will be replaced by the program
 # 所有以 # 开头的行是注释，${xxx} 为程序到时候会替换的字符串
 setting: |
   # Basic settings

@@ -1,56 +1,52 @@
 package com.github.JumDa5he.moreanimation.compat.network;
 
 import com.github.JumDa5he.moreanimation.client.gui.ExpressionScreen;
+import com.github.JumDa5he.moreanimation.compat.animation.ActionCatalog;
 import com.github.JumDa5he.moreanimation.compat.animation.MaidAnimationData;
 import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.FriendlyByteBuf;
-import net.minecraftforge.network.NetworkEvent;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.function.Supplier;
 
-public class TerminalDataPacket {
-    private final int maidId;
-    private final Map<String, Integer> masks;
-    private final boolean injuredAuto;
-    private final boolean autoPet;
-    private final boolean autoHug;
-    private final boolean randomSleepPose;
-    private final int formMode;
+public record TerminalDataPacket(MaidRef target, Map<String, Integer> masks, boolean injuredAuto,
+                                 boolean autoPet, boolean autoHug, boolean randomSleepPose, int formMode)
+        implements MaidSnapshot {
+    public TerminalDataPacket {
+        masks = Map.copyOf(masks);
+    }
 
     public TerminalDataPacket(EntityMaid maid) {
-        maidId = maid.getId();
-        masks = new LinkedHashMap<>();
-        MaidAnimationData.ACTIONS.forEach((category, actions) -> {
+        this(new MaidRef(maid), preferences(maid), MaidAnimationData.injuredAuto(maid), MaidAnimationData.autoPet(maid),
+                MaidAnimationData.autoHug(maid), MaidAnimationData.randomSleepPose(maid), MaidAnimationData.formMode(maid));
+    }
+
+    private static Map<String, Integer> preferences(EntityMaid maid) {
+        Map<String, Integer> selected = new LinkedHashMap<>();
+        ActionCatalog.POOLS.forEach((category, actions) -> {
             int mask = 0;
             for (int i = 0; i < actions.size(); i++) {
                 if (MaidAnimationData.isEnabled(maid, category, actions.get(i))) mask |= 1 << i;
             }
-            masks.put(category, mask);
+            selected.put(category, mask);
         });
-        injuredAuto = MaidAnimationData.injuredAuto(maid);
-        autoPet = MaidAnimationData.autoPet(maid);
-        autoHug = MaidAnimationData.autoHug(maid);
-        randomSleepPose = MaidAnimationData.randomSleepPose(maid);
-        formMode = MaidAnimationData.formMode(maid);
+        return selected;
     }
 
     public TerminalDataPacket(FriendlyByteBuf buf) {
-        maidId = buf.readVarInt();
-        masks = new LinkedHashMap<>();
-        for (String category : MaidAnimationData.ACTIONS.keySet()) masks.put(category, buf.readVarInt());
-        injuredAuto = buf.readBoolean();
-        autoPet = buf.readBoolean();
-        autoHug = buf.readBoolean();
-        randomSleepPose = buf.readBoolean();
-        formMode = buf.readVarInt();
+        this(new MaidRef(buf), readMasks(buf), buf.readBoolean(), buf.readBoolean(), buf.readBoolean(), buf.readBoolean(), buf.readVarInt());
+    }
+
+    private static Map<String, Integer> readMasks(FriendlyByteBuf buf) {
+        Map<String, Integer> selected = new LinkedHashMap<>();
+        for (String category : ActionCatalog.POOLS.keySet()) selected.put(category, buf.readVarInt());
+        return selected;
     }
 
     public void encode(FriendlyByteBuf buf) {
-        buf.writeVarInt(maidId);
-        for (String category : MaidAnimationData.ACTIONS.keySet()) buf.writeVarInt(masks.getOrDefault(category, 0));
+        target.encode(buf);
+        for (String category : ActionCatalog.POOLS.keySet()) buf.writeVarInt(masks.getOrDefault(category, 0));
         buf.writeBoolean(injuredAuto);
         buf.writeBoolean(autoPet);
         buf.writeBoolean(autoHug);
@@ -58,12 +54,10 @@ public class TerminalDataPacket {
         buf.writeVarInt(formMode);
     }
 
-    public void handle(Supplier<NetworkEvent.Context> context) {
-        context.get().enqueueWork(() -> {
-            if (Minecraft.getInstance().screen instanceof ExpressionScreen screen && screen.getMaidId() == maidId) {
-                screen.receiveData(masks, injuredAuto, autoPet, autoHug, randomSleepPose, formMode);
-            }
-        });
-        context.get().setPacketHandled(true);
+    @Override
+    public void apply(EntityMaid maid) {
+        if (Minecraft.getInstance().screen instanceof ExpressionScreen screen && screen.targets(target)) {
+            screen.receiveData(masks, injuredAuto, autoPet, autoHug, randomSleepPose, formMode);
+        }
     }
 }

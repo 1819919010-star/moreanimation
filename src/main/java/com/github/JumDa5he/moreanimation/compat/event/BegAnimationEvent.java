@@ -5,18 +5,17 @@ import com.github.JumDa5he.moreanimation.compat.animation.MaidAnimationData;
 import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
-import net.neoforged.neoforge.event.entity.EntityLeaveLevelEvent;
-import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
-import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.entity.EntityLeaveLevelEvent;
+import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 
-                                                                                   
 @EventBusSubscriber(modid = MoreAnimation.MOD_ID)
 public final class BegAnimationEvent {
     private static final int SESSION_DURATION = 72_000;
@@ -39,13 +38,16 @@ public final class BegAnimationEvent {
         }
         if (selection == null) {
             boolean useBeg2 = MaidAnimationData.isActive(maid, "beg2") || maid.getRandom().nextBoolean();
-            selection = new Selection(maid.level().dimension(), useBeg2);
+            selection = new Selection(maid.level().dimension(), useBeg2, 0);
             SELECTIONS.put(maidId, selection);
         }
-        if (LeanLookEvent.isPlaying(maid) && maid.getOwner() instanceof net.minecraft.world.entity.player.Player owner && !LeanLookEvent.isTempting(maid, owner)) return;
-        if (selection.beg2() && !MaidAnimationData.isActive(maid, "beg2")) {
-            MaidAnimationData.start(maid, "beg2", SESSION_DURATION,
-                    MaidAnimationData.PRIORITY_RANDOM, false);
+        if (LeanLookEvent.isPlaying(maid) && maid.getOwner() instanceof Player owner
+                && !LeanLookEvent.isTempting(maid, owner)) return;
+        long now = maid.level().getGameTime();
+        if (selection.beg2() && now >= selection.retryAt() && !MaidAnimationData.isActive(maid, "beg2")) {
+            if (!MaidAnimationData.start(maid, "beg2", SESSION_DURATION, MaidAnimationData.PRIORITY_RANDOM, false)) {
+                SELECTIONS.put(maidId, new Selection(maid.level().dimension(), true, now + 10));
+            }
         }
     }
 
@@ -60,8 +62,8 @@ public final class BegAnimationEvent {
     }
 
     @SubscribeEvent
-    public static void livingDeath(LivingDeathEvent event) {
-        if (!event.getEntity().level().isClientSide() && event.getEntity() instanceof EntityMaid maid) clear(maid);
+    public static void onConfirmedDeath(ConfirmedMaidDeathEvent event) {
+        clear(event.maid());
     }
 
     @SubscribeEvent
@@ -73,6 +75,6 @@ public final class BegAnimationEvent {
         SELECTIONS.clear();
     }
 
-    private record Selection(ResourceKey<Level> dimension, boolean beg2) {
+    private record Selection(ResourceKey<Level> dimension, boolean beg2, long retryAt) {
     }
 }

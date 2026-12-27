@@ -1,31 +1,36 @@
 package com.github.JumDa5he.moreanimation.client;
 
+import com.github.JumDa5he.moreanimation.client.render.EffectRenderContext;
+import com.github.JumDa5he.moreanimation.client.render.RenderCoordinates;
 import net.minecraft.world.phys.Vec3;
-import net.neoforged.api.distmarker.Dist;
-import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
-import net.neoforged.bus.api.SubscribeEvent;
-import net.neoforged.fml.common.EventBusSubscriber;
 import org.joml.Matrix4f;
+import org.joml.Matrix4fc;
 import org.joml.Vector3f;
 
-/** 使用当前世界渲染矩阵换算坐标，不把观察空间坐标直接当成世界坐标。 */
-@EventBusSubscriber(modid="moreanimation",value=Dist.CLIENT)
+/**
+ * 骨架与玩家两端使用本次绘制实际传入的同一个相机原点。
+ */
 public final class StandingHandRenderSpace {
-    private static final Matrix4f VIEW=new Matrix4f(),INVERSE=new Matrix4f();
-    private static Vec3 camera=Vec3.ZERO;
-    private static boolean worldPass;
-    @SubscribeEvent public static void stage(RenderLevelStageEvent e) {
-        if(e.getStage()==RenderLevelStageEvent.Stage.AFTER_SKY) {
-            VIEW.set(e.getModelViewMatrix()); INVERSE.set(VIEW).invert();
-            camera=e.getCamera().getPosition(); worldPass=true;
-        } else if(e.getStage()==RenderLevelStageEvent.Stage.AFTER_LEVEL)worldPass=false;
+    private StandingHandRenderSpace() {
     }
-    public static boolean worldPass() { return worldPass; }
+
+    public static boolean modelRelativeToWorld(Matrix4fc model, Vec3 origin, Matrix4f output) {
+        return EffectRenderContext.modelRelativeToWorld(model, origin, output);
+    }
+
+    public static boolean worldPass() {
+        return EffectRenderContext.worldPass();
+    }
+
     public static Vec3 world(Vector3f rendered) {
-        Vector3f v=INVERSE.transformPosition(new Vector3f(rendered));
-        return camera.add(v.x,v.y,v.z);
+        return EffectRenderContext.world(rendered);
     }
+
     public static Vector3f rendered(Vec3 world) {
-        return VIEW.transformPosition(new Vector3f((float)(world.x-camera.x),(float)(world.y-camera.y),(float)(world.z-camera.z)));
+        return EffectRenderContext.rendered(world);
+    }
+
+    static Vector3f rendered(Vec3 world, Vector3f output) {
+        return RenderCoordinates.rendered(EffectRenderContext.camera(), world, output);
     }
 }

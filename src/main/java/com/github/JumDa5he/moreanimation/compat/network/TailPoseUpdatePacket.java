@@ -1,21 +1,34 @@
 package com.github.JumDa5he.moreanimation.compat.network;
-import java.util.UUID;
+
+import com.github.JumDa5he.moreanimation.compat.event.TailDragInteractionEvent;
+import com.github.JumDa5he.moreanimation.core.ModResources;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
-import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
-import net.minecraft.resources.ResourceLocation;
-import net.neoforged.neoforge.network.handling.IPayloadContext;
+import net.minecraft.server.level.ServerPlayer;
 
-public record TailPoseUpdatePacket(int maidId, String tailId, boolean grabbed, boolean frozen, boolean overstretch, float yaw, float pitch) implements CustomPacketPayload {
-    public static final Type<TailPoseUpdatePacket> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath("moreanimation","tail_pose_update"));
-    public static final StreamCodec<FriendlyByteBuf,TailPoseUpdatePacket> STREAM_CODEC = new StreamCodec<>() {
-        public TailPoseUpdatePacket decode(FriendlyByteBuf b) { return new TailPoseUpdatePacket(b.readVarInt(),b.readUtf(128),b.readBoolean(),b.readBoolean(),b.readBoolean(),b.readShort()/10000f,b.readShort()/10000f); }
-        public void encode(FriendlyByteBuf b,TailPoseUpdatePacket v) { b.writeVarInt(v.maidId);b.writeUtf(v.tailId,128);b.writeBoolean(v.grabbed);b.writeBoolean(v.frozen);b.writeBoolean(v.overstretch);b.writeShort(Math.round(v.yaw*10000));b.writeShort(Math.round(v.pitch*10000)); }
-    };
-    public static void handle(TailPoseUpdatePacket v, IPayloadContext c) {
-        if(c.flow().isServerbound()!=true) return;
-        c.enqueueWork(()->{if(c.player() instanceof net.minecraft.server.level.ServerPlayer player) com.github.JumDa5he.moreanimation.compat.event.TailDragInteractionEvent.receivePose(player,v.maidId,v.tailId,v.grabbed,v.frozen,v.overstretch,v.yaw,v.pitch);});
+public record TailPoseUpdatePacket(SessionInput.Sample sample, TailPoseData pose,
+                                   boolean overstretch) implements SessionInput {
+    public static final Type<TailPoseUpdatePacket> TYPE = new Type<>(ModResources.id("tail_pose_update"));
+    public static final StreamCodec<FriendlyByteBuf, TailPoseUpdatePacket> STREAM_CODEC =
+            StreamCodec.ofMember(TailPoseUpdatePacket::encode, TailPoseUpdatePacket::new);
+
+    @Override
+    public Type<TailPoseUpdatePacket> type() {
+        return TYPE;
     }
-    @Override public Type<? extends CustomPacketPayload> type(){return TYPE;}
-    
+
+    public TailPoseUpdatePacket(FriendlyByteBuf buf) {
+        this(new Sample(buf), new TailPoseData(buf), buf.readBoolean());
+    }
+
+    public void encode(FriendlyByteBuf buf) {
+        sample.encode(buf);
+        pose.encode(buf);
+        buf.writeBoolean(overstretch);
+    }
+
+    @Override
+    public void apply(ServerPlayer player) {
+        TailDragInteractionEvent.receivePose(player, sample, pose, overstretch);
+    }
 }

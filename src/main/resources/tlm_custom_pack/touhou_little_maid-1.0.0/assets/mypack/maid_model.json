@@ -12,6 +12,7 @@
 			"animation": [
 				"geckolib:animation/winefox.animation.json",
 				"geckolib:animation/foxmaid.tac.animation.json",
+				"moreanimation:animation/dismember.condition.animation.json",
 				"mypack:animation/unknown.animation.json"
 			],
 			"render_entity_scale": 0.65,
@@ -25,6 +26,7 @@
 			"animation": [
 				"geckolib:animation/winefox.animation.json",
 				"geckolib:animation/foxmaid.tac.animation.json",
+				"moreanimation:animation/dismember.condition.animation.json",
 				"geckolib:animation/winefox_blue.animation.json",
 				"mypack:animation/unknown.animation.json"
 			],

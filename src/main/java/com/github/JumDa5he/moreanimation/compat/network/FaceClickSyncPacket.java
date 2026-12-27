@@ -1,34 +1,40 @@
 package com.github.JumDa5he.moreanimation.compat.network;
 
-import com.github.JumDa5he.moreanimation.MoreAnimation;
 import com.github.JumDa5he.moreanimation.client.FaceInteractionState;
-import io.netty.buffer.ByteBuf;
+import com.github.JumDa5he.moreanimation.core.ModResources;
+import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
+import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
-import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
-import net.minecraft.resources.ResourceLocation;
-import net.neoforged.neoforge.network.handling.IPayloadContext;
 
-public record FaceClickSyncPacket(int maidId, FaceHitZone zone) implements CustomPacketPayload {
-    public static final Type<FaceClickSyncPacket> TYPE = new Type<>(
-            ResourceLocation.fromNamespaceAndPath(MoreAnimation.MOD_ID, "face_click_sync"));
-    public static final StreamCodec<ByteBuf, FaceClickSyncPacket> STREAM_CODEC = new StreamCodec<>() {
-        @Override
-        public FaceClickSyncPacket decode(ByteBuf buf) {
-            return new FaceClickSyncPacket(buf.readInt(), FaceHitZone.values()[Math.min(buf.readUnsignedByte(), FaceHitZone.values().length - 1)]);
-        }
+import java.util.UUID;
 
-        @Override
-        public void encode(ByteBuf buf, FaceClickSyncPacket packet) {
-            buf.writeInt(packet.maidId()); buf.writeByte(packet.zone().ordinal());
-        }
-    };
+public record FaceClickSyncPacket(MaidRef target, UUID token, FaceHitZone zone) implements InteractionSnapshot {
+    public static final Type<FaceClickSyncPacket> TYPE = new Type<>(ModResources.id("face_click_sync"));
+    public static final StreamCodec<FriendlyByteBuf, FaceClickSyncPacket> STREAM_CODEC =
+            StreamCodec.ofMember(FaceClickSyncPacket::encode, FaceClickSyncPacket::new);
 
-    public static void handle(FaceClickSyncPacket packet, IPayloadContext context) {
-        context.enqueueWork(() -> FaceInteractionState.receiveClick(packet.maidId(), packet.zone()));
+    @Override
+    public Type<FaceClickSyncPacket> type() {
+        return TYPE;
+    }
+
+    public FaceClickSyncPacket(FriendlyByteBuf buf) {
+        this(new MaidRef(buf), buf.readUUID(), buf.readEnum(FaceHitZone.class));
+    }
+
+    public void encode(FriendlyByteBuf buf) {
+        target.encode(buf);
+        buf.writeUUID(token);
+        buf.writeEnum(zone);
     }
 
     @Override
-    public Type<? extends CustomPacketPayload> type() {
-        return TYPE;
+    public boolean active() {
+        return true;
+    }
+
+    @Override
+    public void update(EntityMaid maid) {
+        FaceInteractionState.receiveClick(target.id(), zone);
     }
 }

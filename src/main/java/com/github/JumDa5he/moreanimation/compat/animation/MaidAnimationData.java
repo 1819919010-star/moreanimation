@@ -1,34 +1,21 @@
 package com.github.JumDa5he.moreanimation.compat.animation;
 
-import com.github.JumDa5he.moreanimation.compat.network.AnimationSyncPacket;
+import com.github.JumDa5he.moreanimation.compat.event.FaceInteractionEvent;
 import com.github.JumDa5he.moreanimation.compat.network.ExpressionSyncPacket;
-import com.github.JumDa5he.moreanimation.compat.network.MoreAnimationNetwork;
 import com.github.JumDa5he.moreanimation.config.MoreAnimationConfig;
+import com.github.JumDa5he.moreanimation.mixin.MobAttackTargetAccessor;
+import com.github.tartaricacid.touhoulittlemaid.api.task.IAttackTask;
 import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
 import net.minecraft.nbt.CompoundTag;
-import net.minecraft.nbt.ListTag;
-import net.minecraft.nbt.StringTag;
-import net.minecraft.nbt.Tag;
-import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.memory.MemoryModuleType;
-import net.neoforged.neoforge.network.PacketDistributor;
 
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
-                                                                              
 public final class MaidAnimationData {
     public static final String TAIL_INTERACTION_ACTIVE = "moreanimation_tail_drag_active";
     public static final String FACE_INTERACTION_ACTIVE = "moreanimation_face_interaction_active";
-    private static final String ENABLED_PREFIX = "moreanimation_enabled_";
-    private static final String ACTIVE = "moreanimation_active_action";
-    private static final String ACTIVE_UNTIL = "moreanimation_active_until";
-    private static final String ACTIVE_START = "moreanimation_active_start";
-    private static final String ACTIVE_PRIORITY = "moreanimation_active_priority";
-    private static final String ACTIVE_LOCK_MOVEMENT = "moreanimation_active_lock_movement";
     private static final String INJURED_AUTO = "moreanimation_injured_auto";
     private static final String INJURED_AUTO_SET = "moreanimation_injured_auto_set";
     private static final String FOX_FORM = "moreanimation_fox_form";
@@ -40,11 +27,6 @@ public final class MaidAnimationData {
     private static final String RANDOM_SLEEP_POSE = "moreanimation_random_sleep_pose";
     private static final String RANDOM_SLEEP_POSE_SET = "moreanimation_random_sleep_pose_set";
     private static final String FORM_MODE = "moreanimation_form_mode";
-    private static final String MANUAL_EXPRESSION = "moreanimation_expression";
-    private static final String RANDOM_EXPRESSION = "moreanimation_random_expression";
-    private static final String RANDOM_EXPRESSION_UNTIL = "moreanimation_random_expression_until";
-    private static final String RANDOM_EXPRESSION_NEXT_CHECK = "moreanimation_random_expression_next_check";
-    private static final String CLIENT_EXPRESSION = "moreanimation_expression_render";
     public static final String AUTO_INTERACTION_COOLDOWN = "moreanimation_auto_interaction_cooldown";
 
     public static final int FORM_AUTO = 0;
@@ -62,91 +44,34 @@ public final class MaidAnimationData {
     public static final int PRIORITY_KICK_LAUNCH = 70;
     public static final int PRIORITY_DEATH = 100;
 
-    public static final List<String> EXPRESSIONS = List.of(
-            "veryangry", "wuyu", "sosad", "provoke", "lips", "sneer", "dizziness", "kuang", "uhoh");
-
-    public static final Map<String, List<String>> ACTIONS = new LinkedHashMap<>();
-    private static final Set<String> PARALLEL_ACTIONS = Set.of(
-            "pet_other_head_raise", "pet_other_head", "pet_reaction", "pet_reaction_hold", "hugtogether",
-            "lips", "ear_pull_left", "ear_pull_right", "hang", "game_lost2", "tailcircle", "dance1",
-            "circledance", "CLEANTAIL", "!??!", "beg2", "fallen_broken_leg", "broken_leg_crawl",
-            "slapright", "slapleft", "sit2");
-    private static final Set<String> LOOPING_ACTIONS = Set.of(
-            "come", "come2", "weidu", "ha", "morebeg", "sleep2", "eattail", "catchbyhook",
-            "drowning", "situp", "pet_reaction_hold", "pet_other_head", "tailpull", "lips",
-            "ear_pull_left", "ear_pull_right", "hang", "game_lost2", "tailcircle", "dance1",
-            "circledance", "CLEANTAIL", "!??!", "sit2", "moresleep2", "moresleep3",
-            "moresleep4", "moresleep5", "moresleep6", "cold_hug_shiver", "ground_hurt",
-            "kick_launch_front", "beg2", "fallen_broken_leg", "broken_leg_crawl");
-    private static final Set<String> SLEEP_BODY_ACTIONS = Set.of(
-            "sleep", "come", "sleep2", "situp", "moresleep2", "moresleep3",
-            "moresleep4", "moresleep5", "moresleep6");
-    static {
-        ACTIONS.put("stand", List.of("circledance", "!??!", com.github.JumDa5he.moreanimation.compat.event.LeanLookEvent.GROUP));
-        ACTIONS.put("sit", List.of("come2", "ha", "tastetail"));
-        ACTIONS.put("sleep", List.of("come", "sleep2", "situp"));
-    }
+    public static final List<String> EXPRESSIONS = ActionCatalog.EXPRESSIONS;
+    public static final Map<String, List<String>> ACTIONS = ActionCatalog.POOLS;
 
     private MaidAnimationData() {
     }
 
     public static boolean isParallelAction(String action) {
-        return PARALLEL_ACTIONS.contains(action) || StandingHandAnimations.ACTIONS.contains(action) || com.github.JumDa5he.moreanimation.compat.event.LeanLookEvent.LEFT.equals(action) || com.github.JumDa5he.moreanimation.compat.event.LeanLookEvent.RIGHT.equals(action);
+        return ActionCatalog.has(action, ActionCatalog.Trait.PARALLEL);
     }
 
-    public static boolean isLoopingAction(EntityMaid maid,String action) {
-        return !("game_lost2".equals(action) && com.github.JumDa5he.moreanimation.compat.event.FaceInteractionEvent.feedbackActive(maid)) && isLoopingAction(action);
+    public static boolean isLoopingAction(EntityMaid maid, String action) {
+        return !("game_lost2".equals(action) && FaceInteractionEvent.feedbackActive(maid)) && isLoopingAction(action);
     }
 
     public static boolean isLoopingAction(String action) {
-        return LOOPING_ACTIONS.contains(action) || StandingHandAnimations.HOLD.equals(action);
+        return ActionCatalog.has(action, ActionCatalog.Trait.LOOP);
     }
 
     public static List<String> enabledActions(EntityMaid maid, String category) {
-        CompoundTag data = maid.getPersistentData();
-        String key = ENABLED_PREFIX + category;
-        if ("stand".equals(category) && !data.getBoolean("moreanimation_lean_look_pool_v1")) {
-            // 旧存档补入一个新候选；保留原先全部关闭的设置，也不在以后重新打开用户关闭的选项。
-            data.putBoolean("moreanimation_lean_look_pool_v1", true);
-            if (data.contains(key, Tag.TAG_LIST) && MoreAnimationConfig.STAND_LEAN_LOOK.get()) {
-                ListTag previous = data.getList(key, Tag.TAG_STRING);
-                if (!previous.isEmpty() && !previous.contains(StringTag.valueOf(com.github.JumDa5he.moreanimation.compat.event.LeanLookEvent.GROUP))) {
-                    previous.add(StringTag.valueOf(com.github.JumDa5he.moreanimation.compat.event.LeanLookEvent.GROUP));
-                }
-            }
-        }
-        if (!data.contains(key, Tag.TAG_LIST)) {
-            List<String> defaults = new ArrayList<>(MoreAnimationConfig.getEnabledActions(category));
-            writeList(data, key, defaults);
-            return defaults;
-        }
-        List<String> result = new ArrayList<>();
-        ListTag tag = data.getList(key, Tag.TAG_STRING);
-        for (int i = 0; i < tag.size(); i++) {
-            String action = tag.getString(i);
-            if (ACTIONS.getOrDefault(category, List.of()).contains(action)) {
-                result.add(action);
-            }
-        }
-        return result;
+        return ActionPreferences.enabled(maid, category);
     }
 
     public static boolean isEnabled(EntityMaid maid, String category, String action) {
-        return enabledActions(maid, category).contains(action);
+        return ActionPreferences.enabled(maid, category, action);
     }
 
     public static void setEnabled(EntityMaid maid, String category, String action, boolean enabled) {
-        if (!ACTIONS.getOrDefault(category, List.of()).contains(action)) return;
-        List<String> values = enabledActions(maid, category);
-        if (enabled && !values.contains(action)) values.add(action);
-        if (!enabled) values.remove(action);
-        writeList(maid.getPersistentData(), ENABLED_PREFIX + category, values);
-    }
-
-    private static void writeList(CompoundTag data, String key, List<String> values) {
-        ListTag list = new ListTag();
-        values.forEach(value -> list.add(StringTag.valueOf(value)));
-        data.put(key, list);
+        ActionPreferences.set(maid, category, action, enabled);
     }
 
     public static boolean injuredAuto(EntityMaid maid) {
@@ -229,210 +154,240 @@ public final class MaidAnimationData {
         return Math.max(FORM_AUTO, Math.min(FORM_FOX, mode));
     }
 
-    public static boolean start(EntityMaid maid, String action, int duration, int priority, boolean lockMovement) {
-        if (com.github.JumDa5he.moreanimation.compat.event.FaceInteractionEvent.feedbackActive(maid) && !"game_lost2".equals(action) && priority<=80) return false;
-        if (com.github.JumDa5he.moreanimation.groom.GroomingSession.controls(maid) && !"moresleep5".equals(action) && priority < PRIORITY_DEATH) return false;
-        if (!com.github.JumDa5he.moreanimation.compat.cute.CuteInteractionCompat.permitsBody(maid, action, priority)) return false;
-        if (com.github.JumDa5he.moreanimation.compat.event.StandingHandEvent.controls(maid)
-                && !StandingHandAnimations.ACTIONS.contains(action) && priority < PRIORITY_DEATH) return false;
-        long now = maid.level().getGameTime();
-        CompoundTag data = maid.getPersistentData();
-        if (data.getBoolean(TAIL_INTERACTION_ACTIVE) && priority < PRIORITY_DEATH) return false;
-        if (maid.isSleeping() && !isAllowedWhileSleeping(action)) return false;
-        if (isActive(maid) && data.getInt(ACTIVE_PRIORITY) > priority) return false;
-        data.putString(ACTIVE, action);
-        data.putLong(ACTIVE_START, now);
-        data.putLong(ACTIVE_UNTIL, now + Math.max(1, duration));
-        data.putInt(ACTIVE_PRIORITY, priority);
-        data.putBoolean(ACTIVE_LOCK_MOVEMENT, lockMovement);
-        GameLostAnimation.ACTIVE.put(maid.getUUID(), "special:" + action);
-        if (maid.level() instanceof ServerLevel) {
-            PacketDistributor.sendToPlayersTrackingEntity(maid,
-                    new AnimationSyncPacket(maid.getId(), action, duration, priority, lockMovement));
+    public static final String LIFT_EXPRESSION = "LIFT";
+
+    public record ExpressionFrame(String expression, String source, long start, int duration) {
+        boolean live(long now) {
+            return duration <= 0 || now < start + duration;
         }
-        return true;
+    }
+
+    public static void forget(EntityMaid maid) {
+        BodyPlayback.forget(maid);
+        ExpressionChannel.forget(maid);
+    }
+
+    public static void clearExpressionPlaybackCaches() {
+        ExpressionChannel.clearServer();
+    }
+
+    public static void clearClientExpressionPlayback() {
+        ExpressionChannel.clearClient();
+    }
+
+    public static boolean start(EntityMaid maid, String action, int duration, int priority, boolean lockMovement) {
+        return requestBody(maid, action, duration, priority, lockMovement);
+    }
+
+    /**
+     * 内部动作发布与公开兼容入口共用准入检查。
+     */
+    public static boolean requestBody(EntityMaid maid, String action, int duration, int priority, boolean lockMovement) {
+        return BodyRequests.submit(maid, new BodyRequests.Request(action, duration, priority, lockMovement, BodyPlayback.Origin.EVENT));
     }
 
     public static void clientStart(EntityMaid maid, String action, int duration, int priority, boolean lockMovement) {
-        if (!com.github.JumDa5he.moreanimation.compat.cute.CuteInteractionCompat.permitsBody(maid, action, priority)) return;
-        CompoundTag data = maid.getPersistentData();
-        data.putString(ACTIVE, action);
-        data.putLong(ACTIVE_START, maid.level().getGameTime());
-        data.putLong(ACTIVE_UNTIL, maid.level().getGameTime() + Math.max(1, duration));
-        data.putInt(ACTIVE_PRIORITY, priority);
-        data.putBoolean(ACTIVE_LOCK_MOVEMENT, lockMovement);
-        if (action.startsWith("death_")) {
-            data.putInt("moreanimation_death_delay", duration);
-            data.putInt("moreanimation_death_animation_elapsed", 0);
-            maid.deathTime = 0;
-        }
-        GameLostAnimation.ACTIVE.put(maid.getUUID(), "special:" + action);
+        acceptBody(maid, action, duration, priority, lockMovement);
+    }
+
+    public static void acceptBody(EntityMaid maid, String action, int duration, int priority, boolean lockMovement) {
+        BodyPlayback.Origin origin = action.startsWith("death_") ? BodyPlayback.Origin.DEATH : BodyPlayback.Origin.EVENT;
+        BodyPlayback.receive(maid, new BodyPlayback.Frame(action, maid.level().getGameTime(), duration, priority,
+                lockMovement, origin, InteractionAnimationGuard.session(maid)));
+    }
+
+    public static void clientStartAt(EntityMaid maid, String action, long since, int duration, int priority) {
+        if (!InteractionAnimationGuard.permitsBody(maid, action, priority)) return;
+        BodyPlayback.receive(maid, new BodyPlayback.Frame(action, since, duration, priority, false,
+                BodyPlayback.Origin.EVENT, InteractionAnimationGuard.session(maid)));
     }
 
     public static void stop(EntityMaid maid) {
+        boolean existed = BodyPlayback.present(maid);
         clearLocal(maid);
-        maid.getNavigation().setSpeedModifier(1.0D);
-        if (maid.level() instanceof ServerLevel) {
-            PacketDistributor.sendToPlayersTrackingEntity(maid,
-                    new AnimationSyncPacket(maid.getId(), "", 0, 0, false));
+        if (existed && !maid.level().isClientSide) {
+            BodyPlayback.publish(maid);
         }
     }
 
     public static void clearLocal(EntityMaid maid) {
-        CompoundTag data = maid.getPersistentData();
-        data.remove(ACTIVE);
-        data.remove(ACTIVE_UNTIL);
-        data.remove(ACTIVE_START);
-        data.remove(ACTIVE_PRIORITY);
-        data.remove(ACTIVE_LOCK_MOVEMENT);
-        String active = GameLostAnimation.ACTIVE.get(maid.getUUID());
-        if (active != null && active.startsWith("special:")) GameLostAnimation.ACTIVE.remove(maid.getUUID());
-    }
-
-    public static void clientStartAt(EntityMaid maid, String action, long since, int duration, int priority) {
-        if (!com.github.JumDa5he.moreanimation.compat.cute.CuteInteractionCompat.permitsBody(maid, action, priority)) return;
-        clientStart(maid, action, duration, priority, false);
-        maid.getPersistentData().putLong(ACTIVE_START, since);
-        maid.getPersistentData().putLong(ACTIVE_UNTIL, since + duration);
+        BodyPlayback.clear(maid);
     }
 
     public static boolean isActive(EntityMaid maid) {
-        CompoundTag data = maid.getPersistentData();
-        return !data.getString(ACTIVE).isEmpty() && maid.level().getGameTime() < data.getLong(ACTIVE_UNTIL);
+        return BodyPlayback.current(maid) != null;
     }
 
     public static boolean isActive(EntityMaid maid, String action) {
-        return isActive(maid) && action.equals(maid.getPersistentData().getString(ACTIVE));
+        var frame = BodyPlayback.current(maid);
+        return frame != null && frame.action().equals(action);
     }
 
     public static String activeAction(EntityMaid maid) {
-        return isActive(maid) ? maid.getPersistentData().getString(ACTIVE) : "";
+        var frame = BodyPlayback.current(maid);
+        return frame == null ? "" : frame.action();
     }
 
     public static long activeStart(EntityMaid maid) {
-        return isActive(maid) ? maid.getPersistentData().getLong(ACTIVE_START) : Long.MIN_VALUE;
+        var frame = BodyPlayback.current(maid);
+        return frame == null ? Long.MIN_VALUE : frame.start();
     }
 
     public static int activePriority(EntityMaid maid) {
-        return isActive(maid) ? maid.getPersistentData().getInt(ACTIVE_PRIORITY) : Integer.MIN_VALUE;
+        var frame = BodyPlayback.current(maid);
+        return frame == null ? Integer.MIN_VALUE : frame.priority();
+    }
+
+    public static void clearOrphanedInteraction(EntityMaid maid) {
+        if (!BodyPlayback.present(maid)) BodyPlayback.clear(maid);
     }
 
     public static boolean isTailInteractionActive(EntityMaid maid) {
-        return maid.getPersistentData().getBoolean(TAIL_INTERACTION_ACTIVE);
+        return InteractionAnimationGuard.type(maid) == InteractionAnimationGuard.Kind.TAIL;
     }
 
     public static boolean isFaceInteractionActive(EntityMaid maid) {
-        return maid.getPersistentData().getBoolean(FACE_INTERACTION_ACTIVE);
+        return InteractionAnimationGuard.type(maid) == InteractionAnimationGuard.Kind.FACE;
     }
 
-                                                                                            
     public static String effectiveExpression(EntityMaid maid) {
-        CompoundTag data = maid.getPersistentData();
-        if (maid.level().isClientSide()) return data.getString(CLIENT_EXPRESSION);
-        String manual = data.getString(MANUAL_EXPRESSION);
-        if (!manual.isEmpty()) return manual;
-        String crying = com.github.JumDa5he.moreanimation.compat.event.CryingEvent.expression(maid);
-        if (!crying.isEmpty()) return crying;
-        return maid.level().getGameTime() < data.getLong(RANDOM_EXPRESSION_UNTIL)
-                ? data.getString(RANDOM_EXPRESSION) : "";
+        return ExpressionChannel.effectiveExpression(maid);
+    }
+
+    public static boolean isSosadLogicallyActive(EntityMaid maid) {
+        return ExpressionChannel.isSosadLogicallyActive(maid);
+    }
+
+    public static boolean isExpressionLogicallyActive(EntityMaid maid, String expression) {
+        return ExpressionChannel.isExpressionLogicallyActive(maid, expression);
+    }
+
+    public static boolean isOneShotExpression(String expression) {
+        return ExpressionChannel.isOneShotExpression(expression);
+    }
+
+    public static int expressionDuration(String expression) {
+        return ExpressionChannel.expressionDuration(expression);
+    }
+
+    public static boolean requestEventExpression(EntityMaid maid, String expression, String source) {
+        return ExpressionChannel.requestEventExpression(maid, expression, source);
     }
 
     public static void setManualExpression(EntityMaid maid, String expression) {
-        if (!expression.isEmpty() && !EXPRESSIONS.contains(expression)) return;
-        if (expression.isEmpty()) maid.getPersistentData().remove(MANUAL_EXPRESSION);
-        else maid.getPersistentData().putString(MANUAL_EXPRESSION, expression);
-        syncExpression(maid);
+        ExpressionChannel.setManualExpression(maid, expression);
+    }
+
+    public static void clearCryingExpression(EntityMaid maid) {
+        ExpressionChannel.clearCryingExpression(maid);
     }
 
     public static void setExpressionLocal(EntityMaid maid, String expression) {
-        if (expression.isEmpty()) maid.getPersistentData().remove(CLIENT_EXPRESSION);
-        else maid.getPersistentData().putString(CLIENT_EXPRESSION, expression);
+        ExpressionChannel.setExpressionLocal(maid, expression);
+    }
+
+    public static void setExpressionLocal(EntityMaid maid, String expression, String source, long start, int duration) {
+        ExpressionChannel.setExpressionLocal(maid, expression, source, start, duration);
+    }
+
+    public static long expressionStart(EntityMaid maid) {
+        return ExpressionChannel.expressionStart(maid);
+    }
+
+    public static boolean eventExpressionOverridesDaily(EntityMaid maid) {
+        return ExpressionChannel.eventExpressionOverridesDaily(maid);
+    }
+
+    public static ExpressionSyncPacket expressionPacket(EntityMaid maid) {
+        return ExpressionChannel.expressionPacket(maid);
+    }
+
+    public static boolean liftFaceActive(EntityMaid maid) {
+        return ExpressionChannel.liftFaceActive(maid);
+    }
+
+    public static float afraidFaceWeight(EntityMaid maid, float partialTick) {
+        return ExpressionChannel.afraidFaceWeight(maid, partialTick);
+    }
+
+    public static float sackFaceWeight(EntityMaid maid, float partialTick) {
+        return ExpressionChannel.sackFaceWeight(maid, partialTick);
     }
 
     public static void syncExpression(EntityMaid maid) {
-        if (maid.level() instanceof ServerLevel) {
-            PacketDistributor.sendToPlayersTrackingEntity(maid,
-                    new ExpressionSyncPacket(maid.getId(), effectiveExpression(maid)));
-        }
+        ExpressionChannel.syncExpression(maid);
     }
 
-    private static void tickRandomExpression(EntityMaid maid) {
-        CompoundTag data = maid.getPersistentData();
-        long now = maid.level().getGameTime();
-        if (!maid.isAlive() || isTailInteractionActive(maid)) {
-            boolean wasVisible = data.getString(MANUAL_EXPRESSION).isEmpty()
-                    && !data.getString(RANDOM_EXPRESSION).isEmpty();
-            data.remove(RANDOM_EXPRESSION);
-            data.remove(RANDOM_EXPRESSION_UNTIL);
-            if (wasVisible) syncExpression(maid);
-            return;
-        }
-
-        if (activePriority(maid) >= PRIORITY_INJURED
-                && data.getString(MANUAL_EXPRESSION).isEmpty()
-                && !data.getString(RANDOM_EXPRESSION).isEmpty()) {
-            data.remove(RANDOM_EXPRESSION);
-            data.remove(RANDOM_EXPRESSION_UNTIL);
-            syncExpression(maid);
-        }
-
-        if (!data.getString(RANDOM_EXPRESSION).isEmpty()
-                && now >= data.getLong(RANDOM_EXPRESSION_UNTIL)) {
-            data.remove(RANDOM_EXPRESSION);
-            data.remove(RANDOM_EXPRESSION_UNTIL);
-            syncExpression(maid);
-        }
-
-        if (!data.contains(RANDOM_EXPRESSION_NEXT_CHECK, Tag.TAG_LONG)) {
-            data.putLong(RANDOM_EXPRESSION_NEXT_CHECK, now + 1 + maid.getRandom().nextInt(1200));
-            return;
-        }
-        if (now < data.getLong(RANDOM_EXPRESSION_NEXT_CHECK)) return;
-        data.putLong(RANDOM_EXPRESSION_NEXT_CHECK, now + 1200);
-        if (!data.getString(MANUAL_EXPRESSION).isEmpty()
-                || !data.getString(RANDOM_EXPRESSION).isEmpty()
-                || activePriority(maid) >= PRIORITY_INJURED) return;
-        if (maid.getRandom().nextFloat() >= 0.10F) return;
-
-        String expression = EXPRESSIONS.get(maid.getRandom().nextInt(EXPRESSIONS.size()));
-        data.putString(RANDOM_EXPRESSION, expression);
-        data.putLong(RANDOM_EXPRESSION_UNTIL, now + TEMP_EXPRESSION_TICKS);
-        syncExpression(maid);
+    public static void temporaryExpression(EntityMaid maid, String expression) {
+        ExpressionChannel.temporaryExpression(maid, expression);
     }
 
     public static void clearTransientExpression(EntityMaid maid) {
-        CompoundTag data = maid.getPersistentData();
-        data.remove(RANDOM_EXPRESSION);
-        data.remove(RANDOM_EXPRESSION_UNTIL);
-        data.remove(RANDOM_EXPRESSION_NEXT_CHECK);
+        ExpressionChannel.clearTransientExpression(maid);
     }
 
     public static void serverTick(EntityMaid maid) {
-        if (!maid.level().isClientSide()) tickRandomExpression(maid);
+        if (isInjuryPose(activeAction(maid)) && hasAttackWorkOrTarget(maid)) stop(maid);
+        if (!maid.level().isClientSide()) {
+            EventExpressionPlayback.tick(maid);
+            ExpressionChannel.tickRandomExpression(maid);
+            KneelRetchActions.tick(maid);
+        }
         if (maid.isSleeping() && isActive(maid) && !isAllowedWhileSleeping(activeAction(maid))) {
             stop(maid);
             return;
         }
-        if (!isActive(maid)) {
-            if (!maid.getPersistentData().getString(ACTIVE).isEmpty()) stop(maid);
+        var frame = BodyPlayback.current(maid);
+        if (frame == null) {
+            if (BodyPlayback.present(maid)) stop(maid);
             return;
         }
-        CompoundTag data = maid.getPersistentData();
-        if ("tastetail".equals(data.getString(ACTIVE))
-                && maid.level().getGameTime() - data.getLong(ACTIVE_START) >= 45) {
-            start(maid, "eattail", 100, data.getInt(ACTIVE_PRIORITY), false);
+        if ("tastetail".equals(frame.action()) && frame.origin() != BodyPlayback.Origin.CONTINUOUS
+                && maid.level().getGameTime() - frame.start() >= 45) {
+            start(maid, "eattail", duration("eattail"), frame.priority(), false);
             return;
         }
-        if (data.getBoolean(ACTIVE_LOCK_MOVEMENT)) freeze(maid);
+        if (frame.lock()) freeze(maid);
     }
 
     public static boolean isAllowedWhileSleeping(String action) {
-        return SLEEP_BODY_ACTIONS.contains(action) || action.startsWith("death_");
+        return "sleep".equals(action) || ActionCatalog.has(action, ActionCatalog.Trait.SLEEP) || action.startsWith("death_");
+    }
+
+    /**
+     * 外部受力可以调整姿态，当前动作显式锁定移动时不能再注入实体步幅。
+     */
+    public static boolean locksMovement(EntityMaid maid) {
+        return isActive(maid) && currentMovementLock(maid);
+    }
+
+    public static boolean isInjuryPose(String action) {
+        return "injured_kneel".equals(action) || "morebeg".equals(action);
+    }
+
+    /**
+     * 攻击职业在选敌间隙也需要行动；其他职业只有在实际锁敌时才让位。
+     */
+    public static boolean hasAttackWorkOrTarget(EntityMaid maid) {
+        return maid.getTask() instanceof IAttackTask
+                || isLiveTarget(maid, maid.getTarget())
+                || isLiveTarget(maid, maid.getBrain().getMemory(MemoryModuleType.ATTACK_TARGET).orElse(null))
+                || isLiveTarget(maid, ((MobAttackTargetAccessor) maid).moreanimation$getMobAttackTarget());
+    }
+
+    private static boolean isLiveTarget(EntityMaid maid, LivingEntity target) {
+        return target != null && target != maid && target.level() == maid.level()
+                && target.isAlive() && !target.isRemoved();
+    }
+
+    private static boolean currentMovementLock(EntityMaid maid) {
+        var frame = BodyPlayback.current(maid);
+        return frame != null && frame.lock();
     }
 
     public static void freeze(EntityMaid maid) {
+        // 停止当前路径并清除走路目标即可，保留导航器与其他模组设置的速度倍率。
         maid.getNavigation().stop();
-        maid.getNavigation().setSpeedModifier(0.0D);
         maid.getBrain().eraseMemory(MemoryModuleType.WALK_TARGET);
         maid.getBrain().eraseMemory(MemoryModuleType.LOOK_TARGET);
         maid.getBrain().eraseMemory(MemoryModuleType.PATH);
@@ -440,34 +395,6 @@ public final class MaidAnimationData {
     }
 
     public static int duration(String action) {
-        return switch (action) {
-            case com.github.JumDa5he.moreanimation.compat.event.LeanLookEvent.LEFT, com.github.JumDa5he.moreanimation.compat.event.LeanLookEvent.RIGHT -> com.github.JumDa5he.moreanimation.compat.event.LeanLookEvent.DURATION;
-            case "refuse" -> 20;
-            case "maid_bow" -> 48;
-            case "death_fall" -> 28;
-            case "death_drown" -> 72;
-            case "death_burn" -> 56;
-            case "death_ranged" -> 32;
-            case "injured_kneel" -> 60;
-            case "fear_retreat_fall" -> 50;
-            case "pet_reaction" -> 64;
-            case "pet_reaction_hold", "pet_other_head" -> 30;
-            case "pet_other_head_raise" -> 16;
-            case "come2" -> 100;
-            case "ha" -> 120;
-            case "tastetail" -> 145;
-            case "eattail" -> 100;
-            case "circledance" -> 90;
-            case "!??!" -> 30;
-            case "come" -> 200;
-            case "sleep2" -> 130;
-            case "situp" -> 400;
-            case "ground_hurt" -> 20;
-            case "cold_hug_shiver" -> 12;
-            case "water_shake" -> 34;
-            case "kick_butt" -> 20;
-            case "kick_launch_front" -> 400;
-            default -> 100;
-        };
+        return ActionCatalog.duration(action);
     }
 }

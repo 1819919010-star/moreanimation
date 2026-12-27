@@ -1,0 +1,2 @@
+// 旧命令 gradlew.bat -I scripts/vertical-grip/check.gradle verticalGripCheck 仍可使用。
+// 构建脚本已经统一注册任务，避免重复创建任务和两套独立的测试依赖。

@@ -1,19 +1,56 @@
 package com.github.JumDa5he.moreanimation.compat.network;
+
+import com.github.JumDa5he.moreanimation.core.ModResources;
+import com.github.JumDa5he.moreanimation.groom.GroomingSession;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
-import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
-import net.minecraft.resources.ResourceLocation;
-import net.neoforged.neoforge.network.handling.IPayloadContext;
-import java.util.function.Supplier;
-public record GroomingInput(int kind,java.util.UUID session,int revision,int sequence,int part,float x,float y,float z) implements CustomPacketPayload {
- public static final Type<GroomingInput> TYPE=new Type<>(ResourceLocation.fromNamespaceAndPath("moreanimation","grooming_input"));
- public static final StreamCodec<FriendlyByteBuf,GroomingInput> STREAM_CODEC=new StreamCodec<>() {
-  public GroomingInput decode(FriendlyByteBuf b){return new GroomingInput(b);}
-  public void encode(FriendlyByteBuf b,GroomingInput v){v.encode(b);}
- };
- @Override public Type<? extends CustomPacketPayload> type(){return TYPE;}
+import net.minecraft.server.level.ServerPlayer;
 
- public GroomingInput(FriendlyByteBuf b){this(b.readInt(),b.readUUID(),b.readInt(),b.readInt(),b.readInt(),b.readFloat(),b.readFloat(),b.readFloat());}
- public void encode(FriendlyByteBuf b){b.writeInt(kind);b.writeUUID(session);b.writeInt(revision);b.writeInt(sequence);b.writeInt(part);b.writeFloat(x);b.writeFloat(y);b.writeFloat(z);}
- public static void handle(GroomingInput v,IPayloadContext c){c.enqueueWork(()->{if(c.player() instanceof net.minecraft.server.level.ServerPlayer p) com.github.JumDa5he.moreanimation.groom.GroomingSession.input(p,v);});}
+import java.util.UUID;
+
+public record GroomingInput(int kind, UUID session, int revision, int sequence, int part, float x, float y, float z)
+        implements ServerCommand {
+    public static final Type<GroomingInput> TYPE = new Type<>(ModResources.id("grooming_input"));
+    public static final StreamCodec<FriendlyByteBuf, GroomingInput> STREAM_CODEC =
+            StreamCodec.ofMember(GroomingInput::encode, GroomingInput::new);
+
+    @Override
+    public Type<GroomingInput> type() {
+        return TYPE;
+    }
+
+    public static final int TOGGLE = 0, EXIT = 1, READY = 2, STROKE = 3, MODEL_UNAVAILABLE = 4, HEARTBEAT = 5;
+    public static final int FLIP = 6, DRAG = 7, RELEASE = 8, PIN = 9, SELECT_TOOL = 10, BEGIN_ROTATION = 11, ROTATE = 12;
+
+    public GroomingInput(FriendlyByteBuf buf) {
+        this(buf.readInt(), buf.readUUID(), buf.readInt(), buf.readInt(), buf.readInt(),
+                buf.readFloat(), buf.readFloat(), buf.readFloat());
+    }
+
+    @Override
+    public void encode(FriendlyByteBuf buf) {
+        buf.writeInt(kind);
+        buf.writeUUID(session);
+        buf.writeInt(revision);
+        buf.writeInt(sequence);
+        buf.writeInt(part);
+        buf.writeFloat(x);
+        buf.writeFloat(y);
+        buf.writeFloat(z);
+    }
+
+    @Override
+    public boolean wellFormed() {
+        return kind >= TOGGLE && kind <= ROTATE && revision >= 0 && sequence >= 0
+                && Float.isFinite(x) && Float.isFinite(y) && Float.isFinite(z);
+    }
+
+    public boolean vectorWithin(float maxSquared) {
+        return x * x + y * y + z * z <= maxSquared;
+    }
+
+    @Override
+    public void apply(ServerPlayer player) {
+        GroomingSession.input(player, this);
+    }
 }

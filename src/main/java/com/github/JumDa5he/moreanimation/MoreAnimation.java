@@ -3,15 +3,15 @@ package com.github.JumDa5he.moreanimation;
 import com.github.JumDa5he.moreanimation.compat.animation.GameLostAnimation;
 import com.github.JumDa5he.moreanimation.compat.network.MoreAnimationNetwork;
 import com.github.JumDa5he.moreanimation.compat.util.CustomPackInstaller;
-import com.github.JumDa5he.moreanimation.config.MoreAnimationConfig;
-import com.github.JumDa5he.moreanimation.core.ModItems;
+import com.github.JumDa5he.moreanimation.config.ModConfigurations;
 import com.github.JumDa5he.moreanimation.core.ModCreativeTabs;
+import com.github.JumDa5he.moreanimation.core.ModItems;
 import com.github.JumDa5he.moreanimation.core.ModSounds;
+import com.github.JumDa5he.moreanimation.sleepblanket.SleepBlankets;
+import net.minecraft.world.item.CreativeModeTabs;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.common.Mod;
-import net.neoforged.fml.config.ModConfig;
-import net.minecraft.world.item.CreativeModeTabs;
 import net.neoforged.neoforge.event.BuildCreativeModeTabContentsEvent;
 
 @Mod(MoreAnimation.MOD_ID)
@@ -23,7 +23,8 @@ public class MoreAnimation {
         GameLostAnimation.init();
         CustomPackInstaller.install();
 
-        modContainer.registerConfig(ModConfig.Type.COMMON, MoreAnimationConfig.SPEC);
+        ModConfigurations.register(modContainer);
+        SleepBlankets.ENTITIES.register(modEventBus);
         ModItems.ITEMS.register(modEventBus);
         ModSounds.SOUNDS.register(modEventBus);
         ModCreativeTabs.TABS.register(modEventBus);
@@ -36,6 +37,7 @@ public class MoreAnimation {
             event.accept(ModItems.HAND);
             event.accept(ModItems.JADE_FOOT);
             event.accept(ModItems.GROOMING_BRUSH);
+            event.accept(ModItems.MAID_SACK);
         }
     }
 }

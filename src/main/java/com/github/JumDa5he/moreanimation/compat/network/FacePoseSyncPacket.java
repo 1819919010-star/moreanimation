@@ -1,35 +1,37 @@
 package com.github.JumDa5he.moreanimation.compat.network;
 
-import com.github.JumDa5he.moreanimation.MoreAnimation;
 import com.github.JumDa5he.moreanimation.client.FaceInteractionState;
-import io.netty.buffer.ByteBuf;
+import com.github.JumDa5he.moreanimation.core.ModResources;
+import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
+import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
-import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
-import net.minecraft.resources.ResourceLocation;
-import net.neoforged.neoforge.network.handling.IPayloadContext;
 
-public record FacePoseSyncPacket(int maidId, boolean active, FacePoseData pose) implements CustomPacketPayload {
-    public static final Type<FacePoseSyncPacket> TYPE = new Type<>(
-            ResourceLocation.fromNamespaceAndPath(MoreAnimation.MOD_ID, "face_pose_sync"));
-    public static final StreamCodec<ByteBuf, FacePoseSyncPacket> STREAM_CODEC = new StreamCodec<>() {
-        @Override
-        public FacePoseSyncPacket decode(ByteBuf buf) {
-            return new FacePoseSyncPacket(buf.readInt(), buf.readBoolean(), FacePoseData.read(buf));
-        }
+import java.util.UUID;
 
-        @Override
-        public void encode(ByteBuf buf, FacePoseSyncPacket packet) {
-            buf.writeInt(packet.maidId()); buf.writeBoolean(packet.active()); packet.pose().write(buf);
-        }
-    };
+public record FacePoseSyncPacket(MaidRef target, UUID token, boolean active,
+                                 FacePoseData pose) implements InteractionSnapshot {
+    public static final Type<FacePoseSyncPacket> TYPE = new Type<>(ModResources.id("face_pose_sync"));
+    public static final StreamCodec<FriendlyByteBuf, FacePoseSyncPacket> STREAM_CODEC =
+            StreamCodec.ofMember(FacePoseSyncPacket::encode, FacePoseSyncPacket::new);
 
-    public static void handle(FacePoseSyncPacket packet, IPayloadContext context) {
-        context.enqueueWork(() -> FaceInteractionState.receiveRemotePose(
-                packet.maidId(), packet.active(), packet.pose()));
+    @Override
+    public Type<FacePoseSyncPacket> type() {
+        return TYPE;
+    }
+
+    public FacePoseSyncPacket(FriendlyByteBuf buf) {
+        this(new MaidRef(buf), buf.readUUID(), buf.readBoolean(), FacePoseData.read(buf));
+    }
+
+    public void encode(FriendlyByteBuf buf) {
+        target.encode(buf);
+        buf.writeUUID(token);
+        buf.writeBoolean(active);
+        pose.write(buf);
     }
 
     @Override
-    public Type<? extends CustomPacketPayload> type() {
-        return TYPE;
+    public void update(EntityMaid maid) {
+        FaceInteractionState.receiveRemotePose(target.id(), active, pose);
     }
 }

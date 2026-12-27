@@ -19,6 +19,8 @@ public final class ModCreativeTabs {
                         output.accept(ModItems.EXPRESSION_ITEM.get());
                         output.accept(ModItems.HAND.get());
                         output.accept(ModItems.JADE_FOOT.get());
+                        output.accept(ModItems.GROOMING_BRUSH.get());
+                        output.accept(ModItems.MAID_SACK.get());
                     })
                     .build());
 

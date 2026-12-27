@@ -55,7 +55,7 @@ neoForge {
 }
 
 dependencies {
-                                         
+
     implementation "maven.modrinth:touhou-little-maid:${tlm_version}"
 }
 
@@ -71,6 +71,7 @@ var generateModMetadata = tasks.register("generateModMetadata", ProcessResources
             minecraft_version_range: minecraft_version_range,
             neo_version            : neo_version,
             neo_version_range      : neo_version_range,
+            tlm_version_range      : tlm_version_range,
             loader_version_range   : loader_version_range,
             mod_id                 : mod_id,
             mod_name               : mod_name,
@@ -114,10 +115,8 @@ tasks.withType(ProcessResources).configureEach {
     filteringCharset = 'UTF-8'
 }
 
-tasks.compileJava {
-                                                      
-    outputs.upToDateWhen { false }
-}
+apply from: 'scripts/architecture/pack.gradle'
+apply from: 'scripts/architecture/check.gradle'
 
 idea {
     module {

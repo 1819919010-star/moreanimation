@@ -1,6 +1,5 @@
 package com.github.JumDa5he.moreanimation.compat.network;
 
-                                                                                       
 public final class FaceSlapStroke {
     public static final double SLAP_MIN_DISTANCE = 0.32;
     public static final long SLAP_MAX_TIME = 250;
@@ -15,12 +14,15 @@ public final class FaceSlapStroke {
 
     public void begin(double x, double y, long now) {
         held = true;
-        startX = lastX = x; startY = lastY = y;
+        startX = lastX = x;
+        startY = lastY = y;
         startedAt = lastTime = now;
         direction = previousSlapDirection = 0;
     }
 
-    public void end() { held = false; }
+    public void end() {
+        held = false;
+    }
 
     public int move(double x, double y, long now) {
         if (!held) return 0;
@@ -28,13 +30,16 @@ public final class FaceSlapStroke {
         int next = step > 0 ? 1 : step < 0 ? -1 : 0;
         if (now - lastTime > SLAP_MAX_TIME || now - startedAt > SLAP_MAX_TIME
                 || next != 0 && direction != 0 && next != direction && Math.abs(step) >= REVERSAL_DISTANCE) {
-            startX = lastX; startY = lastY; startedAt = lastTime;
+            startX = lastX;
+            startY = lastY;
+            startedAt = lastTime;
             direction = next;
         }
         if (direction == 0 && next != 0) direction = next;
-                                                                               
+
         if (next != 0 && direction != 0 && next != direction && Math.abs(step) < REVERSAL_DISTANCE) return 0;
-        lastX = x; lastY = y;
+        lastX = x;
+        lastY = y;
         lastTime = now;
         double dx = x - startX, dy = y - startY;
         long elapsed = now - startedAt;
@@ -43,8 +48,11 @@ public final class FaceSlapStroke {
                 || Math.abs(dx) < Math.abs(dy) * SLAP_HORIZONTAL_RATIO
                 || Math.abs(dx) * 1000 / elapsed < SLAP_MIN_SPEED
                 || now - lastSlap < SLAP_REPEAT_DELAY || sign == previousSlapDirection) return 0;
-        lastSlap = now; previousSlapDirection = sign;
-        startX = x; startY = y; startedAt = now;
+        lastSlap = now;
+        previousSlapDirection = sign;
+        startX = x;
+        startY = y;
+        startedAt = now;
         return sign;
     }
 }

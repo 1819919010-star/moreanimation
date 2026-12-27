@@ -1,39 +1,32 @@
 package com.github.JumDa5he.moreanimation.compat.network;
 
-import com.github.JumDa5he.moreanimation.MoreAnimation;
 import com.github.JumDa5he.moreanimation.compat.event.FaceInteractionEvent;
-import net.minecraft.server.level.ServerPlayer;
-import io.netty.buffer.ByteBuf;
+import com.github.JumDa5he.moreanimation.core.ModResources;
+import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
-import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
-import net.minecraft.resources.ResourceLocation;
-import net.neoforged.neoforge.network.handling.IPayloadContext;
+import net.minecraft.server.level.ServerPlayer;
 
-public record FacePoseUpdatePacket(int maidId, FacePoseData pose) implements CustomPacketPayload {
-    public static final Type<FacePoseUpdatePacket> TYPE = new Type<>(
-            ResourceLocation.fromNamespaceAndPath(MoreAnimation.MOD_ID, "face_pose_update"));
-    public static final StreamCodec<ByteBuf, FacePoseUpdatePacket> STREAM_CODEC = new StreamCodec<>() {
-        @Override
-        public FacePoseUpdatePacket decode(ByteBuf buf) {
-            return new FacePoseUpdatePacket(buf.readInt(), FacePoseData.read(buf));
-        }
+public record FacePoseUpdatePacket(SessionInput.Sample sample, FacePoseData pose) implements SessionInput {
+    public static final Type<FacePoseUpdatePacket> TYPE = new Type<>(ModResources.id("face_pose_update"));
+    public static final StreamCodec<FriendlyByteBuf, FacePoseUpdatePacket> STREAM_CODEC =
+            StreamCodec.ofMember(FacePoseUpdatePacket::encode, FacePoseUpdatePacket::new);
 
-        @Override
-        public void encode(ByteBuf buf, FacePoseUpdatePacket packet) {
-            buf.writeInt(packet.maidId()); packet.pose().write(buf);
-        }
-    };
+    @Override
+    public Type<FacePoseUpdatePacket> type() {
+        return TYPE;
+    }
 
-    public static void handle(FacePoseUpdatePacket packet, IPayloadContext context) {
-        if (!context.flow().isServerbound()) return;
-        context.enqueueWork(() -> {
-            if (context.player() instanceof ServerPlayer player)
-                FaceInteractionEvent.receivePose(player, packet.maidId(), packet.pose());
-        });
+    public FacePoseUpdatePacket(FriendlyByteBuf buf) {
+        this(new Sample(buf), FacePoseData.read(buf));
+    }
+
+    public void encode(FriendlyByteBuf buf) {
+        sample.encode(buf);
+        pose.write(buf);
     }
 
     @Override
-    public Type<? extends CustomPacketPayload> type() {
-        return TYPE;
+    public void apply(ServerPlayer player) {
+        FaceInteractionEvent.receivePose(player, sample, pose);
     }
 }

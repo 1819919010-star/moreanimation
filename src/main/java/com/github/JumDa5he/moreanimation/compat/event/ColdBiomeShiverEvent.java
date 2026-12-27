@@ -1,18 +1,17 @@
 package com.github.JumDa5he.moreanimation.compat.event;
 
 import com.github.JumDa5he.moreanimation.compat.animation.GameLostAnimation;
+import com.github.JumDa5he.moreanimation.compat.animation.InteractionAnimationGuard;
 import com.github.JumDa5he.moreanimation.compat.animation.MaidAnimationData;
-import com.github.JumDa5he.moreanimation.compat.cute.CuteInteractionCompat;
 import com.github.JumDa5he.moreanimation.groom.GroomingSession;
 import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.ai.memory.MemoryModuleType;
-import net.neoforged.neoforge.event.entity.EntityLeaveLevelEvent;
-import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
-import net.neoforged.neoforge.event.level.LevelEvent;
-import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.entity.EntityLeaveLevelEvent;
+import net.neoforged.neoforge.event.level.LevelEvent;
+import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
@@ -20,7 +19,9 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 
-/** 寒冷群系只申请既有发抖动作，不改细雪计时、睡眠或互动占用。 */
+/**
+ * 寒冷群系只申请既有发抖动作，不改细雪计时、睡眠或互动占用。
+ */
 @EventBusSubscriber(modid = "moreanimation")
 public final class ColdBiomeShiverEvent {
     public static final int CHECK_TICKS = 20, DURATION_TICKS = 200;
@@ -28,9 +29,12 @@ public final class ColdBiomeShiverEvent {
     private static final Logger LOG = LogManager.getLogger();
     private static final Map<ServerLevel, Map<UUID, State>> LEVELS = new HashMap<>();
 
-    private ColdBiomeShiverEvent() {}
+    private ColdBiomeShiverEvent() {
+    }
 
-    /** 由已有的 EntityMaid 服务端轮询调用，不接受模型或渲染接口替身。 */
+    /**
+     * 由已有的 EntityMaid 服务端轮询调用，不接受模型或渲染接口替身。
+     */
     public static void serverTick(EntityMaid maid) {
         if (!(maid.level() instanceof ServerLevel level)) return;
         if (!maid.isAlive() || maid.isRemoved()) {
@@ -79,12 +83,14 @@ public final class ColdBiomeShiverEvent {
                 && !MaidAnimationData.isFaceInteractionActive(maid) && !MaidAnimationData.isTailInteractionActive(maid)
                 && !StandingHandEvent.controls(maid) && !GroomingSession.controls(maid)
                 && !MaidInteractionEvent.isMovementControlled(maid) && !HugAnimationEvent.isHandHoldConflict(maid)
-                && !CuteInteractionCompat.protectedMaid(maid)
+                && !InteractionAnimationGuard.protectedMaid(maid)
                 && (!MaidAnimationData.isActive(maid)
-                    || MaidAnimationData.activePriority(maid) < MaidAnimationData.PRIORITY_INTERACTION);
+                || MaidAnimationData.activePriority(maid) < MaidAnimationData.PRIORITY_INTERACTION);
     }
 
-    /** 每次进入仅保留一个请求；短暂暖区清请求但不重置已成功播放的周期。 */
+    /**
+     * 每次进入仅保留一个请求；短暂暖区清请求但不重置已成功播放的周期。
+     */
     static final class State {
         long nextCheck, lastSuccess = -1, warmSince = -1;
         boolean pending, blocked;
@@ -117,12 +123,23 @@ public final class ColdBiomeShiverEvent {
         }
     }
 
-    @SubscribeEvent public static void leave(EntityLeaveLevelEvent event) {
+    @SubscribeEvent
+    public static void leave(EntityLeaveLevelEvent event) {
         if (event.getEntity() instanceof EntityMaid maid) remove(maid);
     }
-    @SubscribeEvent public static void death(LivingDeathEvent event) {
-        if (event.getEntity() instanceof EntityMaid maid) remove(maid);
+
+    @SubscribeEvent
+    public static void onConfirmedDeath(ConfirmedMaidDeathEvent event) {
+        remove(event.maid());
     }
-    @SubscribeEvent public static void unload(LevelEvent.Unload event) { LEVELS.remove(event.getLevel()); }
-    @SubscribeEvent public static void stop(ServerStoppingEvent event) { LEVELS.clear(); }
+
+    @SubscribeEvent
+    public static void unload(LevelEvent.Unload event) {
+        LEVELS.remove(event.getLevel());
+    }
+
+    @SubscribeEvent
+    public static void stop(ServerStoppingEvent event) {
+        LEVELS.clear();
+    }
 }

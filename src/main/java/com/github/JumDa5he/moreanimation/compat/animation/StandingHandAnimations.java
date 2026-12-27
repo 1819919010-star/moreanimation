@@ -10,5 +10,15 @@ public final class StandingHandAnimations {
     public static final Set<String> FRONT_ACTIONS = Set.of(START, HOLD, END);
     public static final Set<String> ACTIONS = Set.of(START, HOLD, END, REJECTED);
     public static final int PRIORITY = 90;
-    private StandingHandAnimations() {}
+
+    private StandingHandAnimations() {
+    }
+
+    public static int ticks(int phase) {
+        return ActionCatalog.duration(switch (phase) {
+            case 1 -> START;
+            case 2 -> HOLD;
+            default -> END;
+        });
+    }
 }

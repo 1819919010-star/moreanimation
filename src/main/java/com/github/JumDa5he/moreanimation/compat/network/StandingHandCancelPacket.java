@@ -1,21 +1,34 @@
 package com.github.JumDa5he.moreanimation.compat.network;
-import java.util.UUID;
+
+import com.github.JumDa5he.moreanimation.compat.event.StandingHandEvent;
+import com.github.JumDa5he.moreanimation.core.ModResources;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
-import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
-import net.minecraft.resources.ResourceLocation;
-import net.neoforged.neoforge.network.handling.IPayloadContext;
+import net.minecraft.server.level.ServerPlayer;
 
-public record StandingHandCancelPacket(UUID session) implements CustomPacketPayload {
-    public static final Type<StandingHandCancelPacket> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath("moreanimation","standing_hand_cancel"));
-    public static final StreamCodec<FriendlyByteBuf,StandingHandCancelPacket> STREAM_CODEC = new StreamCodec<>() {
-        public StandingHandCancelPacket decode(FriendlyByteBuf b) { return new StandingHandCancelPacket(b.readUUID()); }
-        public void encode(FriendlyByteBuf b,StandingHandCancelPacket v) { b.writeUUID(v.session); }
-    };
-    public static void handle(StandingHandCancelPacket v, IPayloadContext c) {
-        if(c.flow().isServerbound()!=true) return;
-        c.enqueueWork(()->{if(c.player() instanceof net.minecraft.server.level.ServerPlayer player) com.github.JumDa5he.moreanimation.compat.event.StandingHandEvent.cancelRequest(player,v.session);});
+import java.util.UUID;
+
+public record StandingHandCancelPacket(UUID session) implements ServerCommand {
+    public static final Type<StandingHandCancelPacket> TYPE = new Type<>(ModResources.id("standing_hand_cancel"));
+    public static final StreamCodec<FriendlyByteBuf, StandingHandCancelPacket> STREAM_CODEC =
+            StreamCodec.ofMember(StandingHandCancelPacket::encode, StandingHandCancelPacket::new);
+
+    @Override
+    public Type<StandingHandCancelPacket> type() {
+        return TYPE;
     }
-    @Override public Type<? extends CustomPacketPayload> type(){return TYPE;}
-    
+
+    public StandingHandCancelPacket(FriendlyByteBuf buffer) {
+        this(buffer.readUUID());
+    }
+
+    @Override
+    public void encode(FriendlyByteBuf buffer) {
+        buffer.writeUUID(session);
+    }
+
+    @Override
+    public void apply(ServerPlayer player) {
+        StandingHandEvent.cancelRequest(player, session);
+    }
 }

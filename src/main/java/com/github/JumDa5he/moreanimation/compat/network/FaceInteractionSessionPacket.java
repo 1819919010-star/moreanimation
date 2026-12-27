@@ -1,37 +1,37 @@
 package com.github.JumDa5he.moreanimation.compat.network;
 
-import com.github.JumDa5he.moreanimation.MoreAnimation;
 import com.github.JumDa5he.moreanimation.client.FaceInteractionState;
-import io.netty.buffer.ByteBuf;
+import com.github.JumDa5he.moreanimation.core.ModResources;
+import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
+import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
-import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
-import net.minecraft.resources.ResourceLocation;
-import net.neoforged.neoforge.network.handling.IPayloadContext;
 
-public record FaceInteractionSessionPacket(int maidId, boolean active) implements CustomPacketPayload {
-    public static final Type<FaceInteractionSessionPacket> TYPE = new Type<>(
-            ResourceLocation.fromNamespaceAndPath(MoreAnimation.MOD_ID, "face_interaction_session"));
-    public static final StreamCodec<ByteBuf, FaceInteractionSessionPacket> STREAM_CODEC = new StreamCodec<>() {
-        @Override
-        public FaceInteractionSessionPacket decode(ByteBuf buf) {
-            return new FaceInteractionSessionPacket(buf.readInt(), buf.readBoolean());
-        }
+import java.util.UUID;
 
-        @Override
-        public void encode(ByteBuf buf, FaceInteractionSessionPacket packet) {
-            buf.writeInt(packet.maidId()); buf.writeBoolean(packet.active());
-        }
-    };
+public record FaceInteractionSessionPacket(MaidRef target, UUID token, boolean active)
+        implements InteractionSnapshot {
+    public static final Type<FaceInteractionSessionPacket> TYPE = new Type<>(ModResources.id("face_interaction_session"));
+    public static final StreamCodec<FriendlyByteBuf, FaceInteractionSessionPacket> STREAM_CODEC =
+            StreamCodec.ofMember(FaceInteractionSessionPacket::encode, FaceInteractionSessionPacket::new);
 
-    public static void handle(FaceInteractionSessionPacket packet, IPayloadContext context) {
-        context.enqueueWork(() -> {
-            if (packet.active()) FaceInteractionState.beginConfirmed(packet.maidId());
-            else FaceInteractionState.endConfirmed();
-        });
+    @Override
+    public Type<FaceInteractionSessionPacket> type() {
+        return TYPE;
+    }
+
+    public FaceInteractionSessionPacket(FriendlyByteBuf buf) {
+        this(new MaidRef(buf), buf.readUUID(), buf.readBoolean());
+    }
+
+    public void encode(FriendlyByteBuf buf) {
+        target.encode(buf);
+        buf.writeUUID(token);
+        buf.writeBoolean(active);
     }
 
     @Override
-    public Type<? extends CustomPacketPayload> type() {
-        return TYPE;
+    public void update(EntityMaid maid) {
+        if (active) FaceInteractionState.beginConfirmed(target, token);
+        else FaceInteractionState.endConfirmed(token);
     }
 }

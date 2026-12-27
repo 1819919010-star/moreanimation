@@ -10,13 +10,15 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(LivingEntity.class)
 public abstract class StandingHandPushMixin {
-    @Inject(method="push(Lnet/minecraft/world/entity/Entity;)V",at=@At("HEAD"),cancellable=true)
+    @Inject(method = "push(Lnet/minecraft/world/entity/Entity;)V", at = @At("HEAD"), cancellable = true)
     private void moreanimation$pairPush(Entity other, CallbackInfo ci) {
-        Entity self=(Entity)(Object)this;
-        boolean paired=self.level().isClientSide()
-                ?com.github.JumDa5he.moreanimation.client.StandingHandClient.paired(self,other)
-                :StandingHandEvent.paired(self,other);
+        Entity self = (Entity) (Object) this;
+        boolean paired = self.level().isClientSide()
+                ? com.github.JumDa5he.moreanimation.client.StandingHandClient.paired(self, other)
+                    || com.github.JumDa5he.moreanimation.client.TailStepClient.paired(self, other)
+                : StandingHandEvent.paired(self, other)
+                    || com.github.JumDa5he.moreanimation.compat.event.TailStepEvent.paired(self, other);
         // 只过滤这一对角色的相互推力，方块碰撞、重力和其他实体照常处理。
-        if(paired)ci.cancel();
+        if (paired) ci.cancel();
     }
 }

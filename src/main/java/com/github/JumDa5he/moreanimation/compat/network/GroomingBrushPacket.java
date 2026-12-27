@@ -1,19 +1,54 @@
 package com.github.JumDa5he.moreanimation.compat.network;
+
+import com.github.JumDa5he.moreanimation.core.ModResources;
+import com.github.JumDa5he.moreanimation.groom.GroomingClient;
+import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
-import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
-import net.minecraft.resources.ResourceLocation;
-import net.neoforged.neoforge.network.handling.IPayloadContext;
-import java.util.function.Supplier;
-public record GroomingBrushPacket(java.util.UUID session,java.util.UUID maid,int revision,int part,float x,float y,float z) implements CustomPacketPayload {
- public static final Type<GroomingBrushPacket> TYPE=new Type<>(ResourceLocation.fromNamespaceAndPath("moreanimation","grooming_brush_packet"));
- public static final StreamCodec<FriendlyByteBuf,GroomingBrushPacket> STREAM_CODEC=new StreamCodec<>() {
-  public GroomingBrushPacket decode(FriendlyByteBuf b){return new GroomingBrushPacket(b);}
-  public void encode(FriendlyByteBuf b,GroomingBrushPacket v){v.encode(b);}
- };
- @Override public Type<? extends CustomPacketPayload> type(){return TYPE;}
 
- public GroomingBrushPacket(FriendlyByteBuf b){this(b.readUUID(),b.readUUID(),b.readInt(),b.readInt(),b.readFloat(),b.readFloat(),b.readFloat());}
- public void encode(FriendlyByteBuf b){b.writeUUID(session);b.writeUUID(maid);b.writeInt(revision);b.writeInt(part);b.writeFloat(x);b.writeFloat(y);b.writeFloat(z);}
- public static void handle(GroomingBrushPacket v,IPayloadContext c){c.enqueueWork(()->{com.github.JumDa5he.moreanimation.groom.GroomingClient.brush(v);});}
+import java.util.UUID;
+
+public record GroomingBrushPacket(UUID session, MaidRef target, int revision, int part, float x, float y, float z)
+        implements InteractionSnapshot {
+    public static final Type<GroomingBrushPacket> TYPE = new Type<>(ModResources.id("grooming_brush_packet"));
+    public static final StreamCodec<FriendlyByteBuf, GroomingBrushPacket> STREAM_CODEC =
+            StreamCodec.ofMember(GroomingBrushPacket::encode, GroomingBrushPacket::new);
+
+    @Override
+    public Type<GroomingBrushPacket> type() {
+        return TYPE;
+    }
+
+    public GroomingBrushPacket(FriendlyByteBuf buf) {
+        this(buf.readUUID(), new MaidRef(buf), buf.readVarInt(), buf.readVarInt(), buf.readFloat(), buf.readFloat(), buf.readFloat());
+    }
+
+    public void encode(FriendlyByteBuf buf) {
+        buf.writeUUID(session);
+        target.encode(buf);
+        buf.writeVarInt(revision);
+        buf.writeVarInt(part);
+        buf.writeFloat(x);
+        buf.writeFloat(y);
+        buf.writeFloat(z);
+    }
+
+    public UUID maid() {
+        return target.uuid();
+    }
+
+    @Override
+    public UUID token() {
+        return session;
+    }
+
+    @Override
+    public boolean active() {
+        return true;
+    }
+
+    @Override
+    public void update(EntityMaid maid) {
+        GroomingClient.brush(this);
+    }
 }

@@ -19,11 +19,8 @@ public class ExpressionItem extends Item {
     @Override
     public InteractionResult interactLivingEntity(ItemStack stack, Player player, LivingEntity target, InteractionHand hand) {
         if (target instanceof EntityMaid maid && maid.isOwnedBy(player)) {
-            if (player.level().isClientSide()) {
-                int targetId = target.getId();
-                if (FMLEnvironment.dist == Dist.CLIENT) {
-                    ExpressionItemClient.open(targetId);
-                }
+            if (player.level().isClientSide() && FMLEnvironment.dist == Dist.CLIENT) {
+                ExpressionItemClient.open(maid);
             }
             return InteractionResult.SUCCESS;
         }

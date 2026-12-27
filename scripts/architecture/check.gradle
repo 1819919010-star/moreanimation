@@ -1,0 +1,100 @@
+// 所有检查从正式编译输出读取实现，运行目录和临时文件均在 build 内，不把测试装入成品。
+def mainCode = sourceSets.main
+def testDir = layout.buildDirectory.dir('moreanimation-check')
+def checkClasses = tasks.register('compileMoreAnimationChecks', JavaCompile) {
+    dependsOn tasks.named('classes')
+    source fileTree('scripts') {
+        include '**/*.java'
+    }
+    javaCompiler.set(javaToolchains.compilerFor(java.toolchain))
+    destinationDirectory.set(testDir.map { it.dir('classes') })
+    classpath = mainCode.output + mainCode.compileClasspath
+    options.encoding = 'UTF-8'
+    options.compilerArgs.add('-proc:none')
+}
+// 普通 JavaExec 不经游戏加载器，仅为离线实体测试补上本体声明的访问变换。
+def runtime = testDir.map { it.dir('runtime') }
+def classFiles = files(checkClasses.flatMap { it.destinationDirectory })
+def configureCheck = { JavaExec task ->
+    task.javaLauncher.set(javaToolchains.launcherFor(java.toolchain))
+    task.workingDir testDir.get().asFile
+    task.systemProperty 'file.encoding', 'UTF-8'
+    task.systemProperty 'stdout.encoding', 'UTF-8'
+    task.systemProperty 'stderr.encoding', 'UTF-8'
+    task.systemProperty 'moreanimation.project', projectDir.absolutePath
+}
+def access = tasks.register('prepareGripTestAccess', JavaExec) {
+    dependsOn checkClasses
+    configureCheck(delegate)
+    classpath = classFiles + mainCode.output + mainCode.compileClasspath
+    mainClass.set('TestEntityAccess')
+    doFirst {
+        args mainCode.compileClasspath.files.find { it.name.startsWith('touhou-little-maid-') }, runtime.get().asFile
+    }
+}
+def suite = tasks.register('moreAnimationCheck') {
+    group = 'verification'
+    description = '运行架构、互动、跨视角、骨长、资源与状态回归检查'
+}
+def checks = [
+        'checkBlanket': 'com.github.JumDa5he.moreanimation.sleepblanket.BlanketCheck',
+        'checkHandRig': 'com.github.JumDa5he.moreanimation.hand.client.HandRigCheck',
+        'checkTailPhases': 'com.github.JumDa5he.moreanimation.compat.event.TailPhasesCheck',
+        'checkAnimationMasks': 'com.github.JumDa5he.moreanimation.client.AnimationMaskCheck',
+        'checkIkModelGeometry': 'com.github.JumDa5he.moreanimation.groom.IkModelGeometryCheck',
+        'checkIkSnapshots': 'com.github.JumDa5he.moreanimation.collision.client.IkSnapshotCheck',
+        'checkGripArithmetic': 'com.github.JumDa5he.moreanimation.collision.GripArithmeticCheck',
+        'checkChannelPolicy': 'ChannelPolicyCheck',
+        'checkRenderContracts': 'com.github.JumDa5he.moreanimation.compat.ysm.RenderContractsCheck',
+        'checkYsmTracks': 'com.github.JumDa5he.moreanimation.compat.ysm.YsmTrackCheck',
+        'checkGeckoTimeline': 'com.github.JumDa5he.moreanimation.client.GeckoTimelineCheck',
+        'checkRetchAnchors': 'com.github.JumDa5he.moreanimation.groom.RetchAnchorsCheck',
+        'checkGeometryProfiles': 'com.github.JumDa5he.moreanimation.groom.GeometryProfilesCheck',
+        'checkInteractionState': 'ArchitectureCheck',
+        'checkRestraint': 'com.github.JumDa5he.moreanimation.compat.event.RestraintCycleCheck',
+        'checkSackTransit': 'com.github.JumDa5he.moreanimation.sack.SackTransitCheck',
+        'checkActionCatalog': 'com.github.JumDa5he.moreanimation.compat.animation.ActionCatalogCheck',
+        'checkPackets': 'com.github.JumDa5he.moreanimation.compat.network.PacketRoundTripCheck',
+        'checkSlap': 'SlapInteractionCheck',
+        'checkHandIkArithmetic': 'com.github.JumDa5he.moreanimation.collision.client.HandIkArithmeticCheck',
+        'checkStandingHandMatrices': 'com.github.JumDa5he.moreanimation.client.StandingHandMatrixCheck',
+        'checkStandingHands': 'StandingHandRegressionCheck',
+        'checkImpactJoint': 'com.github.JumDa5he.moreanimation.collision.client.ImpactJointCheck',
+        'checkContactPlan': 'com.github.JumDa5he.moreanimation.collision.client.ContactPlanCheck',
+        'checkTailLayout': 'com.github.JumDa5he.moreanimation.client.TailLayoutCheck',
+        'checkChainProjection': 'com.github.JumDa5he.moreanimation.collision.client.ChainProjectionCheck',
+        'checkGrooming': 'com.github.JumDa5he.moreanimation.groom.GroomingCheck',
+        'checkGripPhysics': 'com.github.JumDa5he.moreanimation.collision.client.VerticalGripCheck',
+        'checkClips': 'YsmAnimationClipCheck',
+        'checkMoreAnimationJar': 'ReleaseJarCheck'
+]
+// 本地提供可选的真实版本包时，额外执行缓冲区写入与恢复检查。
+def ikModels = providers.gradleProperty('ikModelDir')
+def ysmTest = providers.gradleProperty('ysmTestJar').orElse(providers.gradleProperty('ysmCheck'))
+if (ysmTest.isPresent()) checks.put('checkYsmBuffers', 'OfficialBoneCheck')
+checks.each { key, entry ->
+    def runCheck = tasks.register(key, JavaExec) {
+        group = 'verification'
+        dependsOn access
+        configureCheck(delegate)
+        classpath = files(runtime) + classFiles + mainCode.output + mainCode.compileClasspath
+        if (key == 'checkYsmBuffers') classpath += files(file(ysmTest.get()))
+        if (key == 'checkIkModelGeometry' && ikModels.isPresent()) args file(ikModels.get()).absolutePath
+        mainClass.set(entry)
+        if (key == 'checkMoreAnimationJar') {
+            dependsOn 'jar'
+            args tasks.named('jar', Jar).get().archiveFile.get().asFile.absolutePath, project.version.toString()
+        }
+        if (key == 'checkClips') args file('src/main/resources/tlm_custom_pack/touhou_little_maid-1.0.0/assets/mypack/animation/unknown.animation.json').absolutePath
+    }
+    suite.configure { dependsOn runCheck }
+}
+tasks.named('check') { dependsOn suite }
+
+// 保留 2.2 的定向回归入口。
+tasks.register('compileVerticalGripCheck') { dependsOn checkClasses }
+tasks.register('standingHandCheck') { dependsOn 'checkStandingHands' }
+tasks.register('verticalGripCheck') { dependsOn 'checkStandingHands', 'checkGripPhysics' }
+tasks.register('slapInteractionCheck') { dependsOn 'checkSlap' }
+tasks.register('ysmAnimationClipCheck') { dependsOn 'checkClips' }
+if (ysmTest.isPresent()) tasks.register('ysmBoneCheck') { dependsOn 'checkYsmBuffers' }

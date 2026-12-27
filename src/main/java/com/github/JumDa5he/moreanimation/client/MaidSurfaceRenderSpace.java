@@ -1,18 +1,25 @@
 package com.github.JumDa5he.moreanimation.client;
 
-import net.minecraft.client.Minecraft;
+import com.github.JumDa5he.moreanimation.client.render.EffectRenderContext;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Vector3f;
 
-/** 1.21 实体 PoseStack 是相机平移后的世界空间；视角旋转由全局 ModelView 另行应用。 */
+/**
+ * 表面拾取和特效采样必须沿用本次实体绘制的相机原点。
+ */
 public final class MaidSurfaceRenderSpace {
-    private MaidSurfaceRenderSpace() {}
-    public static boolean worldPass() { return StandingHandRenderSpace.worldPass(); }
-    public static Vec3 world(Vector3f point) {
-        return Minecraft.getInstance().gameRenderer.getMainCamera().getPosition().add(point.x,point.y,point.z);
+    private MaidSurfaceRenderSpace() {
     }
-    public static Vector3f rendered(Vec3 point) {
-        Vec3 relative=point.subtract(Minecraft.getInstance().gameRenderer.getMainCamera().getPosition());
-        return new Vector3f((float)relative.x,(float)relative.y,(float)relative.z);
+
+    public static boolean worldPass() {
+        return EffectRenderContext.worldPass();
+    }
+
+    public static Vec3 world(Vector3f rendered) {
+        return EffectRenderContext.world(rendered);
+    }
+
+    public static Vector3f rendered(Vec3 world) {
+        return EffectRenderContext.rendered(world);
     }
 }

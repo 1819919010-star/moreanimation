@@ -1,42 +1,50 @@
 package com.github.JumDa5he.moreanimation.compat.network;
 
-import com.github.JumDa5he.moreanimation.MoreAnimation;
-import com.github.JumDa5he.moreanimation.compat.animation.MaidAnimationData;
+import com.github.JumDa5he.moreanimation.compat.animation.BodyPlayback;
+import com.github.JumDa5he.moreanimation.core.ModResources;
 import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
-import io.netty.buffer.ByteBuf;
-import net.minecraft.client.Minecraft;
-import net.minecraft.network.codec.ByteBufCodecs;
+import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
-import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
-import net.minecraft.resources.ResourceLocation;
-import net.neoforged.neoforge.network.handling.IPayloadContext;
-import org.jetbrains.annotations.NotNull;
 
-public record AnimationSyncPacket(int maidId, String action, int duration, int priority,
-                                  boolean lockMovement) implements CustomPacketPayload {
-    public static final Type<AnimationSyncPacket> TYPE = new Type<>(
-            ResourceLocation.fromNamespaceAndPath(MoreAnimation.MOD_ID, "animation_sync"));
-    public static final StreamCodec<ByteBuf, AnimationSyncPacket> STREAM_CODEC = StreamCodec.composite(
-            ByteBufCodecs.VAR_INT, AnimationSyncPacket::maidId,
-            ByteBufCodecs.STRING_UTF8, AnimationSyncPacket::action,
-            ByteBufCodecs.VAR_INT, AnimationSyncPacket::duration,
-            ByteBufCodecs.VAR_INT, AnimationSyncPacket::priority,
-            ByteBufCodecs.BOOL, AnimationSyncPacket::lockMovement,
-            AnimationSyncPacket::new);
+/**
+ * 开始、结束及新观察者共用一个服务端时间轴，不根据收包时刻重设起点。
+ */
+public record AnimationSyncPacket(MaidRef target, BodyPlayback.Frame frame) implements MaidSnapshot {
+    public static final Type<AnimationSyncPacket> TYPE = new Type<>(ModResources.id("animation_sync"));
+    public static final StreamCodec<FriendlyByteBuf, AnimationSyncPacket> STREAM_CODEC =
+            StreamCodec.ofMember(AnimationSyncPacket::encode, AnimationSyncPacket::new);
 
-    public static void handle(AnimationSyncPacket packet, IPayloadContext context) {
-        context.enqueueWork(() -> {
-            if (Minecraft.getInstance().level != null
-                    && Minecraft.getInstance().level.getEntity(packet.maidId()) instanceof EntityMaid maid) {
-                if (packet.action().isEmpty()) MaidAnimationData.clearLocal(maid);
-                else MaidAnimationData.clientStart(maid, packet.action(), packet.duration(),
-                        packet.priority(), packet.lockMovement());
-            }
-        });
+    @Override
+    public Type<AnimationSyncPacket> type() {
+        return TYPE;
+    }
+
+    public AnimationSyncPacket(EntityMaid maid) {
+        this(new MaidRef(maid), BodyPlayback.current(maid));
+    }
+
+    public AnimationSyncPacket(FriendlyByteBuf buf) {
+        this(new MaidRef(buf), buf.readBoolean() ? new BodyPlayback.Frame(buf.readUtf(128), buf.readLong(),
+                buf.readVarInt(), buf.readVarInt(), buf.readBoolean(), buf.readEnum(BodyPlayback.Origin.class),
+                buf.readNullable(b -> b.readUUID())) : null);
+    }
+
+    public void encode(FriendlyByteBuf buf) {
+        target.encode(buf);
+        buf.writeBoolean(frame != null);
+        if (frame == null) return;
+        buf.writeUtf(frame.action(), 128);
+        buf.writeLong(frame.start());
+        buf.writeVarInt(frame.duration());
+        buf.writeVarInt(frame.priority());
+        buf.writeBoolean(frame.lock());
+        buf.writeEnum(frame.origin());
+        buf.writeNullable(frame.session(), (b, id) -> b.writeUUID(id));
     }
 
     @Override
-    public @NotNull Type<? extends CustomPacketPayload> type() {
-        return TYPE;
+    public void apply(EntityMaid maid) {
+        if (frame == null) BodyPlayback.clear(maid);
+        else BodyPlayback.receive(maid, frame);
     }
 }

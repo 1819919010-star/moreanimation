@@ -1,38 +1,25 @@
 package com.github.JumDa5he.moreanimation.compat.event;
 
 import com.github.JumDa5he.moreanimation.compat.animation.MaidAnimationData;
-import com.github.JumDa5he.moreanimation.compat.network.KowtowSyncPacket;
 import com.github.tartaricacid.touhoulittlemaid.api.event.MaidAttackEvent;
 import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
-import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.DamageTypeTags;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.Projectile;
-import net.neoforged.neoforge.event.tick.LevelTickEvent;
-import net.neoforged.neoforge.event.entity.living.LivingDamageEvent;
 import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
-import net.neoforged.neoforge.network.PacketDistributor;
-
-import java.util.Iterator;
-import java.util.Map;
-import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
+import net.neoforged.neoforge.event.entity.living.LivingDamageEvent;
 
 @EventBusSubscriber(modid = "moreanimation")
 public class KowtowEvent {
-    /** 播放 kowtow 动画的时长（tick） */
-    private static final long KOWTOW_ANIM_TICKS = 60;
-
-    /** maidUuid -> 动画结束时间点（gameTime），到点向客户端发 false */
-    private static final Map<UUID, Long> PENDING_ANIMS = new ConcurrentHashMap<>();
-    private static final Map<UUID, Long> LAST_TRIGGER_TICK = new ConcurrentHashMap<>();
+    private KowtowEvent() {
+    }
 
     @SubscribeEvent(priority = EventPriority.HIGHEST, receiveCanceled = true)
-    public static void onHurt(MaidAttackEvent event) {
+    public static void onMaidAttack(MaidAttackEvent event) {
         tryStartKowtow(event.getMaid(), event.getSource());
     }
 
@@ -45,52 +32,19 @@ public class KowtowEvent {
 
     private static void tryStartKowtow(EntityMaid maid, DamageSource source) {
         if (maid.level().isClientSide()) return;
-        // 必须是投射物（火球、箭、雪球等远程击中）
-        if (!(source.getDirectEntity() instanceof Projectile) && !source.is(DamageTypeTags.IS_PROJECTILE)) return;
         if (!maid.isAlive()) return;
-        Entity causing = source.getEntity();
-        Player shooter = causing instanceof Player player ? player : null;
-        if (shooter == null && source.getDirectEntity() instanceof Projectile projectile
-                && projectile.getOwner() instanceof Player player) {
-            shooter = player;
-        }
+        Entity direct = source.getDirectEntity();
+        if (!(direct instanceof Projectile) && !source.is(DamageTypeTags.IS_PROJECTILE)) return;
+        // 兼容仅通过伤害标签声明远程攻击的模组，真实弹射物优先核实发射者。
+        Entity projectileOwner = direct instanceof Projectile projectile ? projectile.getOwner() : null;
+        Player shooter = projectileOwner instanceof Player player ? player
+                : projectileOwner == null && source.getEntity() instanceof Player player ? player : null;
         if (shooter == null || maid.getOwnerUUID() == null
                 || !maid.getOwnerUUID().equals(shooter.getUUID())) return;
 
-        ServerLevel level = (ServerLevel) maid.level();
-        long now = level.getGameTime();
-        Long previous = LAST_TRIGGER_TICK.put(maid.getUUID(), now);
-        if (previous != null && previous == now) return;
-        PENDING_ANIMS.put(maid.getUUID(), level.getGameTime() + KOWTOW_ANIM_TICKS);
-        if (MaidAnimationData.activePriority(maid) < MaidAnimationData.PRIORITY_INTERACTION) {
-            MaidAnimationData.start(maid, "kowtow", (int) KOWTOW_ANIM_TICKS,
-                    MaidAnimationData.PRIORITY_INTERACTION, true);
-        }
-        sendKowtowState(level, maid, true);
-    }
-
-    @SubscribeEvent
-    public static void onServerTick(LevelTickEvent.Post event) {
-        if (event.getLevel().isClientSide()) return;
-
-        ServerLevel level = (ServerLevel) event.getLevel();
-        long now = level.getGameTime();
-
-        Iterator<Map.Entry<UUID, Long>> it = PENDING_ANIMS.entrySet().iterator();
-        while (it.hasNext()) {
-            Map.Entry<UUID, Long> entry = it.next();
-            UUID maidUuid = entry.getKey();
-            if (now >= entry.getValue()) {
-                it.remove();
-                LAST_TRIGGER_TICK.remove(maidUuid);
-                if (level.getEntity(maidUuid) instanceof EntityMaid maid) {
-                    sendKowtowState(level, maid, false);
-                }
-            }
-        }
-    }
-
-    private static void sendKowtowState(ServerLevel level, EntityMaid maid, boolean kowtowing) {
-        PacketDistributor.sendToPlayersTrackingEntity(maid, new KowtowSyncPacket(maid.getId(), kowtowing));
+        // 本体和 NeoForge 可能为同一支弹射物各通知一次，已受理的动作本身就是去重依据。
+        if (MaidAnimationData.activePriority(maid) >= MaidAnimationData.PRIORITY_INTERACTION) return;
+        MaidAnimationData.requestBody(maid, "kowtow", MaidAnimationData.duration("kowtow"),
+                MaidAnimationData.PRIORITY_INTERACTION, true);
     }
 }

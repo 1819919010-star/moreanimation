@@ -2,6 +2,7 @@ package com.github.JumDa5he.moreanimation.compat.ysm;
 
 import com.github.JumDa5he.moreanimation.client.FaceHitProjection;
 import com.github.JumDa5he.moreanimation.client.FaceInteractionState;
+import com.github.JumDa5he.moreanimation.client.render.EffectRenderContext;
 import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
 import com.github.tartaricacid.touhoulittlemaid.geckolib3.core.processor.ILocationBone;
 import com.github.tartaricacid.touhoulittlemaid.geckolib3.geo.animated.ILocationModel;
@@ -10,75 +11,49 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
 
-import java.lang.reflect.Method;
 import java.util.HashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 
-   
-                                                                                      
-                                                                       
-   
+/**
+ * 在原生绘制前使用 1.21 的定位器，保留头部坐标和耳根的局部偏移。
+ */
 public final class YsmFaceAnchors {
-    private static final String PACKAGE = "com.elfmcys.yesstevemodel.";
-    private static Method entity, model, bones, name, locator, asLocation;
-    private static boolean ready;
-    private static boolean unavailable;
+    private static boolean reported;
 
-    private YsmFaceAnchors() {}
-
-    private static void initialize() throws ReflectiveOperationException {
-        if (ready) return;
-        Class<?> base = Class.forName(PACKAGE + "OoO0oo0o0o0oOoo0oOOO0Ooo");
-        Class<?> runtime = Class.forName(PACKAGE + "o0ooO0ooO00oo0o00Oo00000");
-        Class<?> bone = Class.forName(PACKAGE + "ooOO0OoOoO0o0o00oO0oo00o");
-        Class<?> concreteBone = Class.forName(PACKAGE + "oOoOoO0OoOoOOoOO00O000O0");
-        entity = base.getMethod("ooo00OoO00OOOO0oOooOo0Oo");
-        model = base.getMethod("O00OOOo00Oo0OO0000oOo0oo");
-        bones = runtime.getMethod("OO000o0ooOooooOOOOO0Ooo0");
-        name = bone.getMethod("OOO0oooOOo00OOooo0OooOOo");
-                                                                                             
-        locator = runtime.getMethod("O0O0o0Oo0Oo00O0OooO00oOo");
-        asLocation = concreteBone.getMethod("oO0O000o0oooOOO0O0oooOO0");
-        ready = true;
+    private YsmFaceAnchors() {
     }
 
     public static void capture(Object animatable, PoseStack rendered) {
-        if (unavailable) return;
         try {
-            initialize();
-            if (!(entity.invoke(animatable) instanceof EntityMaid maid)
-                    || !FaceInteractionState.wantsAnchors(maid.getId())) return;
-            Object runtime = model.invoke(animatable);
-            if (runtime == null || !(locator.invoke(runtime) instanceof ILocationModel location)
+            var access = YsmAccess.require();
+            if (!(access.entity.invoke(animatable) instanceof EntityMaid maid)
+                    || !EffectRenderContext.mainEntity(maid) || !FaceInteractionState.wantsAnchors(maid.getId()))
+                return;
+            Object runtime = access.model.invoke(animatable);
+            if (runtime == null || !(access.location.invoke(runtime) instanceof ILocationModel location)
                     || location.headBones().isEmpty()) return;
 
-            Map<String, Object> named = new HashMap<>();
-            for (Object bone : ((Map<?, ?>) bones.invoke(runtime)).values()) {
-                String original = (String) name.invoke(bone);
-                String normalized = FaceHitProjection.normalized(original);
-                if (original.equals("Left_ear") || original.equals("Right_ear")) named.put(normalized, bone);
-                else named.putIfAbsent(normalized, bone);
-            }
-            Object headBone = first(named, "head", "mhead", "allhead");
+            var layout = YsmSkeleton.get(runtime, maid.getYsmModelId()).face(runtime);
+            var named = layout.named();
+            Object headBone = layout.selected().get("head");
             if (headBone == null) return;
             PoseStack stack = new PoseStack();
             stack.last().pose().set(rendered.last().pose());
             if (RenderUtils.prepMatrixForLocator(stack, location.headBones())) return;
             Matrix4f head = new Matrix4f(stack.last().pose());
+            if (!head.isFinite() || Math.abs(head.determinant3x3()) < 1e-7f) return;
             ILocationBone headLocation = locate(headBone);
 
             Map<String, Vector3f> anchors = new HashMap<>();
             float halfWidth = 0.25f;
-            Object leftEar = first(named, "leftear", "earleft", "lear");
-            Object rightEar = first(named, "rightear", "earright", "rear");
+            Object leftEar = layout.selected().get("leftEar");
+            Object rightEar = layout.selected().get("rightEar");
             if (leftEar != null && rightEar != null) {
                 float span = pivot(leftEar).distance(pivot(rightEar)) / 16f;
                 if (Float.isFinite(span) && span > 0.08f && span < 2f) halfWidth = span * 0.5f;
             }
 
-                                                                                                    
             Object leftLid = named.get("lefteyelidbase");
             Object rightLid = named.get("righteyelidbase");
             if (leftLid != null && rightLid != null && named.containsKey("eyes") && named.containsKey("eyelid")) {
@@ -125,23 +100,14 @@ public final class YsmFaceAnchors {
             }
             FaceHitProjection.capture(maid.getId(), head, halfWidth, halfWidth, anchors);
         } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
-            unavailable = true;
-            FaceHitProjection.clear();
-            org.apache.logging.log4j.LogManager.getLogger().warn(
-                    "YSM face anchors unavailable; animation bridge remains active", error);
+            if (!reported)
+                org.apache.logging.log4j.LogManager.getLogger().warn("本次 YSM 面部锚点不可用，保留其他模型", error);
+            reported = true;
         }
-    }
-
-    private static Object first(Map<String, Object> named, String... aliases) {
-        for (String alias : aliases) {
-            Object bone = named.get(alias.toLowerCase(Locale.ROOT));
-            if (bone != null) return bone;
-        }
-        return null;
     }
 
     private static ILocationBone locate(Object bone) throws ReflectiveOperationException {
-        return (ILocationBone) asLocation.invoke(bone);
+        return (ILocationBone) YsmAccess.require().locate.invoke(bone);
     }
 
     private static Vector3f pivot(Object bone) throws ReflectiveOperationException {

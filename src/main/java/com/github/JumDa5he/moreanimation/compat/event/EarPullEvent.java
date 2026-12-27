@@ -1,218 +1,237 @@
 package com.github.JumDa5he.moreanimation.compat.event;
 
+import com.github.JumDa5he.moreanimation.compat.animation.ActionCatalog;
+import com.github.JumDa5he.moreanimation.compat.animation.BodyPlayback;
+import com.github.JumDa5he.moreanimation.compat.animation.InteractionAnimationGuard;
 import com.github.JumDa5he.moreanimation.compat.animation.MaidAnimationData;
-import com.github.JumDa5he.moreanimation.compat.network.EarPullSyncPacket;
-import com.github.JumDa5he.moreanimation.compat.network.MoreAnimationNetwork;
+import com.github.JumDa5he.moreanimation.hand.FlickSession;
+import com.github.JumDa5he.moreanimation.hand.HandPoses;
 import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.util.Mth;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.Vec3;
-import net.neoforged.neoforge.event.tick.LevelTickEvent;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
-import net.neoforged.neoforge.network.PacketDistributor;
+import net.neoforged.neoforge.event.entity.EntityLeaveLevelEvent;
+import net.neoforged.neoforge.event.server.ServerStoppingEvent;
+import net.neoforged.neoforge.event.tick.LevelTickEvent;
 
-import java.util.Iterator;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.WeakHashMap;
 
 @EventBusSubscriber(modid = "moreanimation")
-public class EarPullEvent {
-    private static final long EAR_PULL_ANIM_TICKS = 46;
-    private static final double KNOCKBACK_SPEED = 1.0D;
-    private static final long COOLDOWN_TICKS = 20;
-    private static final double TRIGGER_DISTANCE = 4.5D;
-    private static final long LONG_PRESS_TICKS = 10;
-    private static final int ACTIVE_HOLD_TICKS = 72000;
-    private static final long HOLD_TIMEOUT_TICKS = 20;
-    private static final double HOLD_MAX_DISTANCE = 12.0;
-    private static final double DRAG_RESPONSE = 0.35;
-    private static final double DRAG_MAX_SPEED = 0.55;
-    private static final double DRAG_VELOCITY_BLEND = 0.65;
-    private static final double TARGET_DISTANCE = 0.8;
+public final class EarPullEvent {
+    private static final int EAR_PULL_ANIM_TICKS = 46;
+    private static final int LONG_PRESS_TICKS = 10;
+    private static final int HOLD_TIMEOUT_TICKS = 20;
+    private static final double HOLD_MAX_DISTANCE = 12;
+    private static final double DRAG_RESPONSE = .35, DRAG_MAX_SPEED = .55, DRAG_VELOCITY_BLEND = .65;
+    private static final double TARGET_DISTANCE = .8;
+    private static final Map<EntityMaid, Long> READY = new WeakHashMap<>();
+    private static final Map<UUID, Hold> HOLDS = new HashMap<>();
 
-    private static final Map<UUID, Long> PENDING_ANIMS = new ConcurrentHashMap<>();
-    private static final Map<UUID, Long> COOLDOWN_UNTIL = new ConcurrentHashMap<>();
-    private static final Map<UUID, HoldState> HOLDING = new ConcurrentHashMap<>();
+    private static final class Hold {
+        final UUID holder, gesture, token = UUID.randomUUID();
+        final EntityMaid maid;
+        final long start;
+        final InteractionHand slot;
+        final ItemStack hand;
+        long last;
 
-    private static class HoldState {
-        final UUID holder;
-        final long holdStart;
-        long lastTick;
+        Hold(ServerPlayer player, EntityMaid maid, UUID gesture, long now, InteractionHand slot) {
+            this.slot = slot;
+            this.hand = slot == null ? ItemStack.EMPTY : player.getItemInHand(slot);
+            this.maid = maid;
+            this.gesture = gesture;
+            holder = player.getUUID();
+            start = last = now;
+        }
 
-        HoldState(UUID holder, long holdStart) {
-            this.holder = holder;
-            this.holdStart = holdStart;
-            this.lastTick = holdStart;
+        boolean hair() {
+            return slot != null;
+        }
+
+        boolean matches(ServerPlayer player, EntityMaid target, UUID input) {
+            return !hair() && target == maid && holder.equals(player.getUUID()) && gesture.equals(input);
         }
     }
 
-    /**
-     * 由 EarPullTriggerPacket(MODE_START) 调用（服务端线程）。
-     * 首次按下：击退一下并开始播放动画、进入拖动模式；
-     * 长按期间客户端每 5 tick 重发本包作为 keepalive，这里只刷新续命时间。
-     */
-    public static void triggerEarPull(ServerPlayer player, EntityMaid maid) {
-        if (player == null || maid == null || !maid.isAlive()) return;
+    private EarPullEvent() {
+    }
 
-        ServerLevel level = (ServerLevel) maid.level();
-        long now = level.getGameTime();
+    public static boolean controls(EntityMaid maid) {
+        if (!maid.level().isClientSide) return HOLDS.containsKey(maid.getUUID());
+        var type = InteractionAnimationGuard.type(maid);
+        return type == InteractionAnimationGuard.Kind.EAR_PULL || type == InteractionAnimationGuard.Kind.HAIR_PULL;
+    }
 
-        HoldState existing = HOLDING.get(maid.getUUID());
-        if (existing != null) {
-            existing.lastTick = now;
+    public static void toggleHair(ServerPlayer player, EntityMaid maid) {
+        Hold active = HOLDS.get(InteractionAnimationGuard.participant(player.getUUID()));
+        if (active != null && active.hair() && active.holder.equals(player.getUUID())) {
+            finish(active, false);
             return;
         }
-
-        if (player.distanceToSqr(maid) > TRIGGER_DISTANCE * TRIGGER_DISTANCE) return;
-        if (isCooldown(maid, now)) return;
-
-        // 反向击退：把女仆拉向玩家
-        double dx = player.getX() - maid.getX();
-        double dz = player.getZ() - maid.getZ();
-        double dist = Math.sqrt(dx * dx + dz * dz);
-        if (dist > 0.01D) {
-            double k = KNOCKBACK_SPEED / dist;
-            maid.setDeltaMovement(dx * k, maid.getDeltaMovement().y + 0.2D, dz * k);
-            maid.hurtMarked = true;
+        if (!HandPoses.holding(player)) return;
+        if (!FlickSession.handTarget(player, maid) || maid.isPassenger() || maid.isVehicle()) {
+            player.displayClientMessage(Component.translatable("message.moreanimation.hair_pull.target"), true);
+            return;
         }
+        HandPoses.interruptCircle(player);
+        Hold hold = new Hold(player, maid, UUID.randomUUID(), maid.level().getGameTime(), HandPoses.preferred(player));
+        if (!InteractionAnimationGuard.acquire(maid, InteractionAnimationGuard.Kind.HAIR_PULL, hold.token, hold.holder))
+            return;
+        if (!MaidAnimationData.start(maid, ActionCatalog.HAIR_STRUGGLE, Integer.MAX_VALUE,
+                MaidAnimationData.PRIORITY_INTERACTION, false)) {
+            InteractionAnimationGuard.release(maid.getUUID(), hold.token);
+            return;
+        }
+        HOLDS.put(maid.getUUID(), hold);
+        QuickPull.tug(player, maid);
+    }
 
-        PENDING_ANIMS.put(maid.getUUID(), now + EAR_PULL_ANIM_TICKS);
-        COOLDOWN_UNTIL.put(maid.getUUID(), now + COOLDOWN_TICKS);
-        HOLDING.put(maid.getUUID(), new HoldState(player.getUUID(), now));
-        int side = level.random.nextBoolean() ? 1 : 0;
-        String action = side == 1 ? "ear_pull_right" : "ear_pull_left";
-        MaidAnimationData.start(maid, action, ACTIVE_HOLD_TICKS,
-                MaidAnimationData.PRIORITY_INTERACTION, false);
-        sendEarPullState(level, maid, true, side);
+    public static void triggerEarPull(ServerPlayer player, EntityMaid maid) {
+        Hold existing = HOLDS.get(maid.getUUID());
+        if (existing == null) begin(player, maid, UUID.randomUUID(), 0);
+        else keep(player, maid, existing.gesture);
     }
 
     public static void endEarPull(ServerPlayer player, EntityMaid maid) {
-        if (maid == null || !maid.isAlive()) return;
-        HoldState state = HOLDING.remove(maid.getUUID());
-        if (state == null) return;
-        ServerLevel level = (ServerLevel) maid.level();
+        Hold existing = HOLDS.get(maid.getUUID());
+        if (existing != null) end(player, maid, existing.gesture);
+    }
+
+    public static void begin(ServerPlayer player, EntityMaid maid, UUID gesture, int side) {
+        if (!QuickPull.allowed(player, maid) || side < -1 || side > 1) return;
+        long now = maid.level().getGameTime();
+        if (READY.getOrDefault(maid, 0L) > now) return;
+        Hold hold = new Hold(player, maid, gesture, now, null);
+        String action = (side == 0 ? maid.getRandom().nextBoolean() : side > 0) ? "ear_pull_right" : "ear_pull_left";
+        if (!InteractionAnimationGuard.acquire(maid, InteractionAnimationGuard.Kind.EAR_PULL, hold.token, hold.holder))
+            return;
+        if (!MaidAnimationData.start(maid, action, 72000, MaidAnimationData.PRIORITY_INTERACTION, false)) {
+            InteractionAnimationGuard.release(maid.getUUID(), hold.token);
+            return;
+        }
+        HOLDS.put(maid.getUUID(), hold);
+        READY.put(maid, now + 20);
+        QuickPull.tug(player, maid);
+    }
+
+    public static void keep(ServerPlayer player, EntityMaid maid, UUID gesture) {
+        Hold hold = HOLDS.get(maid.getUUID());
+        if (hold != null && hold.matches(player, maid, gesture) && valid(player, hold))
+            hold.last = maid.level().getGameTime();
+    }
+
+    public static void end(ServerPlayer player, EntityMaid maid, UUID gesture) {
+        Hold hold = HOLDS.get(maid.getUUID());
+        if (hold != null && hold.matches(player, maid, gesture))
+            finish(hold, maid.level().getGameTime() - hold.start < LONG_PRESS_TICKS);
+    }
+
+    private static void finish(Hold hold, boolean tap) {
+        if (!HOLDS.remove(hold.maid.getUUID(), hold)) return;
+        if (tap) BodyPlayback.finishTap(hold.maid, hold.token, EAR_PULL_ANIM_TICKS);
+        InteractionAnimationGuard.release(hold.maid.getUUID(), hold.token);
+    }
+
+    private static boolean valid(Player player, Hold hold) {
+        EntityMaid maid = hold.maid;
+        if (player == null || !player.isAlive() || player.isSpectator() || player.level() != maid.level()
+                || !hold.token.equals(InteractionAnimationGuard.session(maid))) return false;
+        if (hold.hair()) {
+            // 只看开始时抓住的那只手。移开视线、松键、走动和另一只手换物品都不影响拖行。
+            return HandPoses.holding(player) && player.getItemInHand(hold.slot) == hold.hand
+                    && !hold.hand.isEmpty() && maid.isOwnedBy(player) && !maid.isSleeping()
+                    && !maid.isPassenger() && !maid.isVehicle()
+                    && MaidAnimationData.isActive(maid, ActionCatalog.HAIR_STRUGGLE);
+        }
+        return player.getMainHandItem().isEmpty() && InteractionAnimationGuard.canAcquire(maid)
+                && player.distanceToSqr(maid) <= HOLD_MAX_DISTANCE * HOLD_MAX_DISTANCE
+                && MaidAnimationData.activeAction(maid).startsWith("ear_pull_");
+    }
+
+    @SubscribeEvent
+    public static void tick(LevelTickEvent.Post event) {
+        if (HOLDS.isEmpty() || !(event.getLevel() instanceof ServerLevel level))
+            return;
         long now = level.getGameTime();
-        // 长按松开：立即停止动画恢复；点按：动画播完自然恢复
-        if (now - state.holdStart >= LONG_PRESS_TICKS) {
-            PENDING_ANIMS.remove(maid.getUUID());
-            stopEarAction(maid);
-            sendEarPullState(level, maid, false, 0);
+        for (var hold : new ArrayList<>(HOLDS.values())) {
+            if (hold.maid.level() != level) continue;
+            Player holder = level.getPlayerByUUID(hold.holder);
+            if ((!hold.hair() && now - hold.last > HOLD_TIMEOUT_TICKS) || !valid(holder, hold)) finish(hold, false);
+            else follow(hold.maid, holder);
+        }
+    }
+
+    private static void follow(EntityMaid maid, Player holder) {
+        double dx = maid.getX() - holder.getX();
+        double dz = maid.getZ() - holder.getZ();
+        Vec3 look = holder.getLookAngle();
+        double lx = look.x;
+        double lz = look.z;
+        double len = Math.hypot(lx, lz);
+        if (len < 0.001D) {
+            lx = 0.0D;
+            lz = -1.0D;
+            len = 1.0D;
+        }
+        lx /= len;
+        lz /= len;
+        double tx = holder.getX() + lx * TARGET_DISTANCE;
+        double tz = holder.getZ() + lz * TARGET_DISTANCE;
+        double mdx = tx - maid.getX();
+        double mdz = tz - maid.getZ();
+        double mdist = Math.hypot(mdx, mdz);
+        Vec3 holderVelocity = holder.getDeltaMovement();
+        double targetVx = Mth.clamp(holderVelocity.x + mdx * DRAG_RESPONSE,
+                -DRAG_MAX_SPEED, DRAG_MAX_SPEED);
+        double targetVz = Mth.clamp(holderVelocity.z + mdz * DRAG_RESPONSE,
+                -DRAG_MAX_SPEED, DRAG_MAX_SPEED);
+        if (mdist < 0.05D) {
+            targetVx = holderVelocity.x;
+            targetVz = holderVelocity.z;
+        }
+        Vec3 velocity = maid.getDeltaMovement();
+        double vx = velocity.x + (targetVx - velocity.x) * DRAG_VELOCITY_BLEND;
+        double vz = velocity.z + (targetVz - velocity.z) * DRAG_VELOCITY_BLEND;
+        maid.getNavigation().stop();
+        maid.getBrain().eraseMemory(MemoryModuleType.WALK_TARGET);
+        maid.getBrain().eraseMemory(MemoryModuleType.PATH);
+        maid.setDeltaMovement(vx, velocity.y, vz);
+        maid.hurtMarked = true;
+        // 面朝玩家（MC 坐标轴换算 +180 修正朝向）
+        float yaw = (float) (Math.atan2(dz, dx) * 180.0 / Math.PI) + 90.0F;
+        maid.setYRot(yaw);
+        maid.setYBodyRot(yaw);
+        maid.setYHeadRot(yaw);
+    }
+
+    @SubscribeEvent
+    public static void leave(EntityLeaveLevelEvent event) {
+        if (event.getLevel().isClientSide()) return;
+        if (event.getEntity() instanceof EntityMaid maid) {
+            READY.remove(maid);
+            Hold hold = HOLDS.get(maid.getUUID());
+            if (hold != null && hold.maid == maid) finish(hold, false);
+        } else if (event.getEntity() instanceof ServerPlayer player) {
+            Hold hold = HOLDS.get(InteractionAnimationGuard.participant(player.getUUID()));
+            if (hold != null) finish(hold, false);
         }
     }
 
     @SubscribeEvent
-    public static void onServerTick(LevelTickEvent.Post event) {
-        if (event.getLevel().isClientSide()) return;
-
-        ServerLevel level = (ServerLevel) event.getLevel();
-        long now = level.getGameTime();
-
-        Iterator<Map.Entry<UUID, Long>> it = PENDING_ANIMS.entrySet().iterator();
-        while (it.hasNext()) {
-            Map.Entry<UUID, Long> entry = it.next();
-            UUID maidUuid = entry.getKey();
-            if (now >= entry.getValue() && !HOLDING.containsKey(maidUuid)) {
-                it.remove();
-                if (level.getEntity(maidUuid) instanceof EntityMaid maid) {
-                    stopEarAction(maid);
-                    sendEarPullState(level, maid, false, 0);
-                }
-            }
-        }
-
-        Iterator<Map.Entry<UUID, HoldState>> hi = HOLDING.entrySet().iterator();
-        while (hi.hasNext()) {
-            Map.Entry<UUID, HoldState> entry = hi.next();
-            UUID maidUuid = entry.getKey();
-            HoldState state = entry.getValue();
-            if (!(level.getEntity(maidUuid) instanceof EntityMaid maid)) {
-                hi.remove();
-                continue;
-            }
-            Player holder = level.getPlayerByUUID(state.holder);
-            if (holder == null || !holder.isAlive()) {
-                hi.remove();
-                stopEarAction(maid);
-                sendEarPullState(level, maid, false, 0);
-                continue;
-            }
-            double dx = maid.getX() - holder.getX();
-            double dz = maid.getZ() - holder.getZ();
-            double dist = Math.hypot(dx, dz);
-            if (dist > HOLD_MAX_DISTANCE || now - state.lastTick > HOLD_TIMEOUT_TICKS) {
-                hi.remove();
-                PENDING_ANIMS.remove(maidUuid);
-                stopEarAction(maid);
-                sendEarPullState(level, maid, false, 0);
-                continue;
-            }
-            // 目标点：玩家面朝方向身前方 0.8 格（玩家不动则停在其身前，玩家移动则跟随）
-            Vec3 look = holder.getLookAngle();
-            double lx = look.x;
-            double lz = look.z;
-            double len = Math.hypot(lx, lz);
-            if (len < 0.001D) {
-                lx = 0.0D;
-                lz = -1.0D;
-                len = 1.0D;
-            }
-            lx /= len;
-            lz /= len;
-            double tx = holder.getX() + lx * TARGET_DISTANCE;
-            double tz = holder.getZ() + lz * TARGET_DISTANCE;
-                                                                                              
-                                                                                             
-            double mdx = tx - maid.getX();
-            double mdz = tz - maid.getZ();
-            double mdist = Math.hypot(mdx, mdz);
-            Vec3 holderVelocity = holder.getDeltaMovement();
-                                                                                             
-                                                                                                   
-            double targetVx = clamp(holderVelocity.x + mdx * DRAG_RESPONSE,
-                    -DRAG_MAX_SPEED, DRAG_MAX_SPEED);
-            double targetVz = clamp(holderVelocity.z + mdz * DRAG_RESPONSE,
-                    -DRAG_MAX_SPEED, DRAG_MAX_SPEED);
-            if (mdist < 0.05D) {
-                targetVx = holderVelocity.x;
-                targetVz = holderVelocity.z;
-            }
-            Vec3 velocity = maid.getDeltaMovement();
-            double vx = velocity.x + (targetVx - velocity.x) * DRAG_VELOCITY_BLEND;
-            double vz = velocity.z + (targetVz - velocity.z) * DRAG_VELOCITY_BLEND;
-            maid.getNavigation().stop();
-            maid.getBrain().eraseMemory(MemoryModuleType.WALK_TARGET);
-            maid.getBrain().eraseMemory(MemoryModuleType.PATH);
-            maid.setDeltaMovement(vx, velocity.y, vz);
-            maid.hurtMarked = true;
-            // 面朝玩家（MC 坐标轴换算 +180 修正朝向）
-            float yaw = (float) (Math.atan2(dz, dx) * 180.0 / Math.PI) + 90.0F;
-            maid.setYRot(yaw);
-            maid.setYBodyRot(yaw);
-            maid.setYHeadRot(yaw);
-        }
-    }
-
-    private static double clamp(double value, double min, double max) {
-        return Math.max(min, Math.min(max, value));
-    }
-
-    private static boolean isCooldown(EntityMaid maid, long now) {
-        Long until = COOLDOWN_UNTIL.get(maid.getUUID());
-        return until != null && until > now;
-    }
-
-    private static void stopEarAction(EntityMaid maid) {
-        String action = MaidAnimationData.activeAction(maid);
-        if ("ear_pull_left".equals(action) || "ear_pull_right".equals(action)) {
-            MaidAnimationData.stop(maid);
-        }
-    }
-
-    private static void sendEarPullState(ServerLevel level, EntityMaid maid, boolean pulling, int side) {
-        PacketDistributor.sendToPlayersTrackingEntity(maid, new EarPullSyncPacket(maid.getId(), pulling, side));
+    public static void stop(ServerStoppingEvent event) {
+        for (Hold hold : new ArrayList<>(HOLDS.values())) finish(hold, false);
+        READY.clear();
     }
 }

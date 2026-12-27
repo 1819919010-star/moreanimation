@@ -1,39 +1,36 @@
 package com.github.JumDa5he.moreanimation.compat.network;
 
-import com.github.JumDa5he.moreanimation.MoreAnimation;
 import com.github.JumDa5he.moreanimation.compat.event.TailDragInteractionEvent;
+import com.github.JumDa5he.moreanimation.core.ModResources;
 import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
-import io.netty.buffer.ByteBuf;
-import net.minecraft.network.codec.ByteBufCodecs;
+import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
-import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
-import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
-import net.neoforged.neoforge.network.handling.IPayloadContext;
-import org.jetbrains.annotations.NotNull;
 
-public record TailInteractionRequestPacket(int maidId, boolean start) implements CustomPacketPayload {
-    public static final Type<TailInteractionRequestPacket> TYPE = new Type<>(
-            ResourceLocation.fromNamespaceAndPath(MoreAnimation.MOD_ID, "tail_interaction_request"));
-    public static final StreamCodec<ByteBuf, TailInteractionRequestPacket> STREAM_CODEC = StreamCodec.composite(
-            ByteBufCodecs.VAR_INT, TailInteractionRequestPacket::maidId,
-            ByteBufCodecs.BOOL, TailInteractionRequestPacket::start,
-            TailInteractionRequestPacket::new);
+import java.util.UUID;
 
-    public static void handle(TailInteractionRequestPacket packet, IPayloadContext context) {
-        if (!context.flow().isServerbound()) return;
-        context.enqueueWork(() -> {
-            if (!(context.player() instanceof ServerPlayer player)) return;
-            if (!packet.start()) {
-                TailDragInteractionEvent.stop(player);
-            } else if (player.serverLevel().getEntity(packet.maidId()) instanceof EntityMaid maid) {
-                TailDragInteractionEvent.begin(player, maid);
-            }
-        });
+public record TailInteractionRequestPacket(MaidRef target, UUID closing) implements MaidCommand {
+    public static final Type<TailInteractionRequestPacket> TYPE = new Type<>(ModResources.id("tail_interaction_request"));
+    public static final StreamCodec<FriendlyByteBuf, TailInteractionRequestPacket> STREAM_CODEC =
+            StreamCodec.ofMember(TailInteractionRequestPacket::encode, TailInteractionRequestPacket::new);
+
+    @Override
+    public Type<TailInteractionRequestPacket> type() {
+        return TYPE;
+    }
+
+    public TailInteractionRequestPacket(FriendlyByteBuf buf) {
+        this(new MaidRef(buf), buf.readNullable(b -> b.readUUID()));
+    }
+
+    public void encode(FriendlyByteBuf buf) {
+        target.encode(buf);
+        buf.writeNullable(closing, (b, id) -> b.writeUUID(id));
     }
 
     @Override
-    public @NotNull Type<? extends CustomPacketPayload> type() {
-        return TYPE;
+    public void apply(ServerPlayer player, EntityMaid maid) {
+        if (closing != null) TailDragInteractionEvent.stopIfCurrent(player, maid, closing);
+        else TailDragInteractionEvent.begin(player, maid);
     }
 }

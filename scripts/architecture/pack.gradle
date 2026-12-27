@@ -1,0 +1,66 @@
+import groovy.json.JsonOutput
+import groovy.json.JsonSlurper
+import java.security.MessageDigest
+
+def pack = 'tlm_custom_pack/touhou_little_maid-1.0.0'
+def domain = pack + '/assets/mypack/'
+def source = file('src/main/resources/' + domain)
+def generated = layout.buildDirectory.dir('generated/moreanimation')
+def condition = 'animation/dismember.condition.animation.json'
+
+// 旧皮肤只提供两条独立显隐轨道。组合沿用这两组原始骨骼，不改动关键帧。
+def legacy = tasks.register('generateLegacyCondition') {
+    def input = new File(source, 'animation/winefox.animation.json')
+    def output = generated.map { it.file(condition) }
+    inputs.file(input)
+    outputs.file(output)
+    doLast {
+        def file = new JsonSlurper().parse(input, 'UTF-8')
+        def head = file.animations.dismember_head
+        def tail = file.animations.dismember_tail
+        if (!head?.bones || !tail?.bones || head.animation_length != tail.animation_length ||
+                head.loop != tail.loop || !Collections.disjoint(head.bones.keySet(), tail.bones.keySet())) {
+            throw new GradleException('旧皮肤条件轨道发生变化，无法安全组合头部与尾部')
+        }
+        def result = [format_version: file.format_version, animations: [
+                dismember_head: head, dismember_tail: tail,
+                dismember_both: head + [bones: head.bones + tail.bones]]]
+        def path = output.get().asFile
+        path.parentFile.mkdirs()
+        path.setText(JsonOutput.toJson(result), 'UTF-8')
+    }
+}
+
+tasks.named('processResources') {
+    from(legacy) { into 'assets/moreanimation/animation' }
+    from(legacy) { into pack + '/assets/moreanimation/animation' }
+}
+
+// 各版本车万女仆的内置文件会变动。正式包带齐资源，摘要只用于避免每次启动解压整包。
+def prepared = tasks.named('processResources')
+def assets = layout.buildDirectory.dir('resources/main/' + pack + '/assets')
+def index = generated.map { it.file('pack.sha256') }
+def indexPack = tasks.register('indexMaidPack') {
+    dependsOn prepared
+    inputs.dir(assets)
+    outputs.file(index)
+    doLast {
+        def root = assets.get().asFile
+        def lines = fileTree(root).files.collect { file ->
+            def name = root.toPath().relativize(file.toPath()).toString().replace('\\', '/')
+            def sha = MessageDigest.getInstance('SHA-256').digest(file.bytes).encodeHex()
+            sha.toString() + '  ' + name
+        }
+        if (!lines) throw new GradleException('没有可打包的女仆资源')
+        def out = index.get().asFile
+        out.parentFile.mkdirs()
+        out.setText(lines.sort().join('\n'), 'UTF-8')
+    }
+}
+
+tasks.named('jar') {
+    dependsOn indexPack
+    from(index) { into pack }
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+}

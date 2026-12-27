@@ -1,0 +1,60 @@
+// 仅由 -PwithMaidSpellTest=true 加载；样本和前置放到测试目录的 dependencies 中。
+// 运行 runMaidSpellClient / runMaidSpellServer，不向正式依赖和发布产物传递。
+def testRoot = file(providers.gradleProperty('maidSpellTestDir').getOrElse('runs/maid-spell-test'))
+def libs = new File(testRoot, 'dependencies')
+def sample = new File(libs, 'touhou_little_maid_spell-1.21.1-1.9.0-neoforge.jar')
+def useLocal = providers.gradleProperty('maidSpellTestLocal').map { it.toBoolean() }.getOrElse(sample.isFile())
+def required = ['irons_spellbooks-1.21.1-3.16.3.jar', 'irons_lib-1.21.1-2.1.1.jar', 'geckolib-neoforge-1.21.1-4.8.2.jar',
+                'curios-neoforge-9.5.1+1.21.1.jar', 'player-animation-lib-forge-2.0.1+1.21.1.jar']
+required.each { name ->
+    if (!new File(libs, name).isFile()) throw new GradleException("缺少隔离测试依赖: ${new File(libs, name)}")
+}
+if (useLocal && !sample.isFile()) throw new GradleException("缺少本地万法样本: ${sample}")
+if (useLocal) {
+    def sha = java.security.MessageDigest.getInstance('SHA-256').digest(sample.bytes).encodeHex().toString()
+    if (sha != '3fafb158365115d613e4a82384bc789c726616f807f5158f574e6b0dfb270aca')
+        throw new GradleException('万法测试样本哈希不符，拒绝静默更换版本')
+}
+neoForge.runs {
+    maidSpellClient {
+        client()
+        gameDirectory = new File(testRoot, 'client')
+        systemProperty 'mixin.debug.export', 'true'
+        if (providers.gradleProperty('maidSpellTestConnect').getOrElse('false').toBoolean()) {
+            programArgument '--quickPlayMultiplayer'
+            programArgument '127.0.0.1:25579'
+        }
+    }
+    maidSpellServer {
+        server()
+        gameDirectory = new File(testRoot, 'server')
+        programArgument 'nogui'
+        programArgument '--port'
+        programArgument '25579'
+    }
+}
+def testDependencies = configurations.create('maidSpellTestRuntime') {
+    canBeConsumed = false
+    canBeResolved = true
+    transitive = false
+}
+dependencies.add(testDependencies.name, useLocal ? files(sample) : 'maven.modrinth:QHB4kBBS:6LcXrJMe')
+dependencies.add(testDependencies.name, files(required.collect { new File(libs, it) }))
+['maidSpellClient': 'client', 'maidSpellServer': 'server'].each { name, directory ->
+    def prepare = tasks.register("prepare${name.capitalize()}Mods", Copy) {
+        outputs.upToDateWhen { false }
+        from(testDependencies)
+        into(new File(testRoot, "${directory}/mods"))
+        doFirst {
+            def spell = testDependencies.files.find { !required.contains(it.name) }
+            def sha = java.security.MessageDigest.getInstance('SHA-256').digest(spell.bytes).encodeHex().toString()
+            if (sha != '3fafb158365115d613e4a82384bc789c726616f807f5158f574e6b0dfb270aca')
+                throw new GradleException('万法测试依赖哈希不符')
+            def allowed = testDependencies.files.collect { it.name } as Set
+            def unexpected = destinationDir.listFiles()?.findAll { it.name.endsWith('.jar') && !allowed.contains(it.name) }
+            if (unexpected) throw new GradleException("隔离测试目录含额外模组，请先核对: ${unexpected}")
+        }
+    }
+    neoForge.runs.getByName(name).taskBefore(prepare)
+}
+tasks.withType(JavaExec).configureEach { standardInput = System.in }

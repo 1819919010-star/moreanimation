@@ -1,39 +1,38 @@
 package com.github.JumDa5he.moreanimation.compat.network;
 
-import com.github.JumDa5he.moreanimation.MoreAnimation;
 import com.github.JumDa5he.moreanimation.compat.animation.MaidAnimationData;
+import com.github.JumDa5he.moreanimation.core.ModResources;
 import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
-import io.netty.buffer.ByteBuf;
-import net.minecraft.client.Minecraft;
-import net.minecraft.network.codec.ByteBufCodecs;
+import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
-import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
-import net.minecraft.resources.ResourceLocation;
-import net.neoforged.neoforge.network.handling.IPayloadContext;
-import org.jetbrains.annotations.NotNull;
 
-public record MaidVisualSettingsPacket(int maidId, boolean lowHealthFoxForm,
-                                       int formMode) implements CustomPacketPayload {
-    public static final Type<MaidVisualSettingsPacket> TYPE = new Type<>(
-            ResourceLocation.fromNamespaceAndPath(MoreAnimation.MOD_ID, "maid_visual_settings"));
-    public static final StreamCodec<ByteBuf, MaidVisualSettingsPacket> STREAM_CODEC = StreamCodec.composite(
-            ByteBufCodecs.VAR_INT, MaidVisualSettingsPacket::maidId,
-            ByteBufCodecs.BOOL, MaidVisualSettingsPacket::lowHealthFoxForm,
-            ByteBufCodecs.VAR_INT, MaidVisualSettingsPacket::formMode,
-            MaidVisualSettingsPacket::new);
+public record MaidVisualSettingsPacket(MaidRef target, boolean lowHealthFoxForm, int formMode) implements MaidSnapshot {
+    public static final Type<MaidVisualSettingsPacket> TYPE = new Type<>(ModResources.id("maid_visual_settings"));
+    public static final StreamCodec<FriendlyByteBuf, MaidVisualSettingsPacket> STREAM_CODEC =
+            StreamCodec.ofMember(MaidVisualSettingsPacket::encode, MaidVisualSettingsPacket::new);
 
-    public static void handle(MaidVisualSettingsPacket packet, IPayloadContext context) {
-        context.enqueueWork(() -> {
-            if (Minecraft.getInstance().level != null
-                    && Minecraft.getInstance().level.getEntity(packet.maidId()) instanceof EntityMaid maid) {
-                MaidAnimationData.setFoxFormEnabledLocal(maid, packet.lowHealthFoxForm());
-                MaidAnimationData.setFormModeLocal(maid, packet.formMode());
-            }
-        });
+    @Override
+    public Type<MaidVisualSettingsPacket> type() {
+        return TYPE;
+    }
+
+    public MaidVisualSettingsPacket(EntityMaid maid) {
+        this(new MaidRef(maid), MaidAnimationData.foxFormEnabled(maid), MaidAnimationData.formMode(maid));
+    }
+
+    public MaidVisualSettingsPacket(FriendlyByteBuf buf) {
+        this(new MaidRef(buf), buf.readBoolean(), buf.readVarInt());
+    }
+
+    public void encode(FriendlyByteBuf buf) {
+        target.encode(buf);
+        buf.writeBoolean(lowHealthFoxForm);
+        buf.writeVarInt(formMode);
     }
 
     @Override
-    public @NotNull Type<? extends CustomPacketPayload> type() {
-        return TYPE;
+    public void apply(EntityMaid maid) {
+        MaidAnimationData.setFoxFormEnabledLocal(maid, lowHealthFoxForm);
+        MaidAnimationData.setFormModeLocal(maid, formMode);
     }
 }

@@ -1,34 +1,39 @@
 package com.github.JumDa5he.moreanimation.compat.network;
 
-import com.github.JumDa5he.moreanimation.MoreAnimation;
 import com.github.JumDa5he.moreanimation.client.FaceInteractionState;
-import io.netty.buffer.ByteBuf;
+import com.github.JumDa5he.moreanimation.core.ModResources;
+import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
+import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
-import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
-import net.minecraft.resources.ResourceLocation;
-import net.neoforged.neoforge.network.handling.IPayloadContext;
 
-public record SlapFeedbackPacket(int maidId) implements CustomPacketPayload {
-    public static final Type<SlapFeedbackPacket> TYPE = new Type<>(
-            ResourceLocation.fromNamespaceAndPath(MoreAnimation.MOD_ID, "slap_feedback"));
-    public static final StreamCodec<ByteBuf, SlapFeedbackPacket> STREAM_CODEC = new StreamCodec<>() {
-        @Override
-        public SlapFeedbackPacket decode(ByteBuf buf) {
-            return new SlapFeedbackPacket(buf.readInt());
-        }
+import java.util.UUID;
 
-        @Override
-        public void encode(ByteBuf buf, SlapFeedbackPacket packet) {
-            buf.writeInt(packet.maidId());
-        }
-    };
+public record SlapFeedbackPacket(MaidRef target, UUID token) implements InteractionSnapshot {
+    public static final Type<SlapFeedbackPacket> TYPE = new Type<>(ModResources.id("slap_feedback"));
+    public static final StreamCodec<FriendlyByteBuf, SlapFeedbackPacket> STREAM_CODEC =
+            StreamCodec.ofMember(SlapFeedbackPacket::encode, SlapFeedbackPacket::new);
 
-    public static void handle(SlapFeedbackPacket packet, IPayloadContext context) {
-        context.enqueueWork(() -> FaceInteractionState.receiveSlap(packet.maidId()));
+    @Override
+    public Type<SlapFeedbackPacket> type() {
+        return TYPE;
+    }
+
+    public SlapFeedbackPacket(FriendlyByteBuf buf) {
+        this(new MaidRef(buf), buf.readUUID());
+    }
+
+    public void encode(FriendlyByteBuf buf) {
+        target.encode(buf);
+        buf.writeUUID(token);
     }
 
     @Override
-    public Type<? extends CustomPacketPayload> type() {
-        return TYPE;
+    public boolean active() {
+        return true;
+    }
+
+    @Override
+    public void update(EntityMaid maid) {
+        FaceInteractionState.receiveSlap(target.id());
     }
 }
